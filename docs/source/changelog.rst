@@ -1,0 +1,76 @@
+.. _changelog:
+
+Changelog
+#########
+
+For releases before 0.9.0 see the `GitHub releases <https://github.com/menpo/menpofit/releases>`_.
+
+0.9.0 (unreleased)
+------------------
+
+**Breaking changes.** menpofit 0.9 needs **menpo >= 0.13**, whose PCA models never
+write to their own arrays, and its fitters follow.
+
+A fitter works on its own trimmed copy of the model (`#135`_). ``n_shape`` and
+``n_appearance`` of every fitter (``LucasKanadeAAMFitter``, ``SupervisedDescentAAMFitter``,
+the ATM, CLM, APS and unified AAM-CLM fitters, ...) used to set the number of active
+components on the models of the AAM they were given: the AAM changed, and a second fitter
+made from it depended on what the first had done. Now:
+
+- ``fitter.aam`` (``.atm``, ``.clm``, ...) is a copy whose models per scale are menpo's
+  ``trim_components()`` models. They share the memory of the original models (nothing large
+  is copied) and cannot change them. **The AAM you pass is left as it is**, and any number
+  of fitters can be made from it with any ``n_shape`` and ``n_appearance``.
+- The copy has its own models also when no number is given (all components). A fitter
+  without ``n_shape`` used to use the models of the AAM itself, so fitting moved the target
+  and the weights of the AAM's shape models.
+- ``PDM.n_active_components`` (the getter and the setter) and ``checks.set_models_components``
+  are **removed**. Use ``PDM.n_components``, the new ``PDM.trim_components(n)`` (a new
+  ``PDM``, ``GlobalPDM`` or ``OrthoPDM`` made from the trimmed model, equal to one built
+  with ``max_n_components=n``) and ``checks.trimmed_copy``.
+- The calls on menpo's models use its ``_inplace`` names (``trim_components_inplace``,
+  ``increment_inplace``). menpofit's own ``increment`` methods keep their names.
+
+Two bugs fixed on the way: ``AAM.random_instance`` and ``UnifiedAAMCLM.random_instance``
+drew the appearance weights with the number of *shape* components (a ``ValueError`` when
+there were more shape than appearance components), and building a ``LinearAAM`` fitter
+changed the shape model of the AAM, which ``OrthoPDM`` orthonormalized in place.
+
+**Ridge regression: Cholesky** (`#138`_). ``IRLRegression`` (the regression of the
+``SupervisedDescentFitter`` family and of the supervised descent of an AAM) solves the
+normal equations ``X^T X + alpha I`` once, with a Cholesky factorisation of sums that
+``increment`` adds to, instead of keeping an inverse that it updated. It computes half of
+``X^T X``, factorises in place, solves the bias with a Schur complement (so ``X`` is not
+copied to append a column of ones) and keeps the precision of the features: float32
+features give a float32 matrix. Training 12,000 samples with 6,000 features takes 4.1 s
+instead of 7.2 s, with the same weights; with 16,220 samples and 8,704 features (the SDM of
+the documentation, in float32) the peak memory is 1.7 GB instead of 3.6 GB.
+
+- A system that is not positive definite (no ridge penalty and fewer samples than features,
+  for example) now raises a ``LinAlgError`` that asks for ``alpha > 0``. The LU solve
+  returned numerical garbage. The examples of the user guide that trained without a penalty
+  on a few images use one.
+- ``IRLRegression.V`` is removed.
+
+New:
+
+- The user guide shows how to build and fit **every model** (the AAM family with
+  Lucas-Kanade and with cascaded regression, ATM, CLM, unified AAM-CLM, APS, the SDM
+  fitters, Lucas-Kanade alignment, ``DlibERT``) and the tests run the examples (`#136`_).
+
+Fixes:
+
+- ``DlibERT`` could not be trained with NumPy 1.16 or newer: the points of a dlib detection
+  were passed to ``np.vstack`` as a generator (`#137`_).
+
+Github Pull Requests
+....................
+- `#135`_ Fitters work on their own truncated copy of the model; use menpo's _inplace names (@patricksnape)
+- `#136`_ Docs: an example of how to build and fit every model, run by the tests (@patricksnape)
+- `#137`_ DlibERT: build the points of a dlib detection from a list (@patricksnape)
+- `#138`_ IRLRegression: solve the normal equations with Cholesky (@patricksnape)
+
+.. _#135: https://github.com/menpo/menpofit/pull/135
+.. _#136: https://github.com/menpo/menpofit/pull/136
+.. _#137: https://github.com/menpo/menpofit/pull/137
+.. _#138: https://github.com/menpo/menpofit/pull/138

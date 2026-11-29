@@ -54,4 +54,5 @@ papers that are relevant to the methods implemented in MenpoFit.
     :hidden:
 
     userguide/index
+    changelog
     api/index
