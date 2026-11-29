@@ -8,7 +8,7 @@
 
 menpofit - A deformable modelling toolkit
 =========================================
-The [Menpo Project](http://www.menpo.org/) package for state-of-the-art 2D deformable modelling techniques.
+The [Menpo Project](https://menpo.github.io/) package for state-of-the-art 2D deformable modelling techniques.
 Currently, the techniques that have been implemented include:
 
 ### Affine Image Alignment
