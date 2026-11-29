@@ -21,7 +21,7 @@ or with conda from conda-forge:
     $ conda install -c conda-forge menpofit
 
 Please see the installation instructions on the `Menpo website
-<http://www.menpo.org/installation/>`_ for more details.
+<https://menpo.github.io/installation/>`_ for more details.
 
 API Documentation
 -----------------
@@ -39,8 +39,7 @@ build and fit each of the models. They are run by the tests.
 
 Notebooks
 ---------
-`Explore the Menpo and MenpoFit Notebooks <http://www.menpo.org/notebooks
-.html>`_
+`Explore the Menpo and MenpoFit Notebooks <https://menpo.github.io/notebooks/>`_
 
 For a more thorough set of examples, we provide a set of Jupyter notebooks
 that demonstrate common use cases of MenpoFit. The notebooks include

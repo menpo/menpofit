@@ -9,7 +9,7 @@ description = "Menpo's image feature point localisation (AAMs, SDMs, CLMs)"
 readme = "README.md"
 license = "BSD-3-Clause"
 license-files = ["LICENSE.txt", "AUTHORS.txt"]
-authors = [{ name = "The Menpo Development Team", email = "hello@menpo.org" }]
+authors = [{ name = "The Menpo Development Team" }]
 requires-python = ">=3.10"
 dependencies = [
     "menpo>=0.13",
@@ -23,7 +23,7 @@ dlib = ["dlib"]      # menpofit.dlib (DlibERT and the dlib wrapper)
 fft = ["pyfftw"]     # faster FFTs in menpofit.math
 
 [project.urls]
-Homepage = "https://www.menpo.org"
+Homepage = "https://menpo.github.io"
 Source = "https://github.com/menpo/menpofit"
 Documentation = "https://menpofit.readthedocs.io/en/stable/"
 
