@@ -8,7 +8,6 @@ the images.
 """
 
 import argparse
-import inspect
 import time
 from functools import partial
 from pathlib import Path
@@ -17,7 +16,7 @@ import numpy as np
 
 import menpo.io as mio
 from menpo.feature import hellinger_vector_128_dsift
-from menpo.landmark import face_ibug_68_to_face_ibug_68
+from menpo.landmark import face_ibug_68_mirrored_to_face_ibug_68
 from menpo.shape import PointCloud, bounding_box
 from menpodetect import load_opencv_frontal_face_detector
 from menpofit.fitter import noisy_shape_from_bounding_box
@@ -32,26 +31,6 @@ def best_detection(image, truth_box):
     boxes = DETECTOR(image)
     best = max(boxes, key=lambda box: overlap(box, truth_box), default=None)
     return best if best is not None and overlap(best, truth_box) > 0 else None
-
-
-def mirror_landmarks(points):
-    """The 68 points of a mirrored face, in the order of the markup again (left and right swapped)."""
-    # the labeller function without its decorator, which gives the indices of the labels
-    _, m = inspect.unwrap(face_ibug_68_to_face_ibug_68)(points)
-    order = np.hstack(
-        [
-            m["jaw"][::-1],
-            m["right_eyebrow"][::-1],
-            m["left_eyebrow"][::-1],
-            m["nose"][:4],
-            m["nose"][4:][::-1],
-            np.roll(m["right_eye"][::-1], 4),
-            np.roll(m["left_eye"][::-1], 4),
-            np.roll(m["mouth"][:12][::-1], 7),
-            np.roll(m["mouth"][12:][::-1], 5),
-        ]
-    )
-    return PointCloud(points.points[order])
 
 
 def square(centre, edge):
@@ -77,7 +56,10 @@ def augmented(image, n_rotations, rng):
     edge = np.array(box.range())
     out = [image]
     mirrored = image.mirror()
-    mirrored.landmarks["PTS"] = mirror_landmarks(mirrored.landmarks["PTS"])
+    # the mirrored image has the left and right points swapped: menpo puts them back in the order of the markup
+    mirrored.landmarks["PTS"] = PointCloud(
+        face_ibug_68_mirrored_to_face_ibug_68(mirrored.landmarks["PTS"]).points
+    )
     mirrored.landmarks["detector_box"] = square(
         mirrored.landmarks["detector_box"].centre(), edge
     )
