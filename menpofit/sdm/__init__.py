@@ -28,3 +28,4 @@ from .algorithm import (
     FullyParametricWeightsNewton,
     FullyParametricProjectOutOPP,
 )
+from .pretrained import load_frontal_face_fitter
