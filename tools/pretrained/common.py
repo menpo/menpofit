@@ -1,11 +1,13 @@
 """What the scripts that build the pretrained fitters share: the 300-W training images, and the evaluation."""
 
 import hashlib
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 
 import menpo.io as mio
+from menpofit.error import euclidean_distance_indexed_normalised_error
 
 TRAINING = ("afw", "helen/trainset", "ibug", "lfpw/trainset")
 TESTING = ("lfpw/testset", "helen/testset")
@@ -51,6 +53,12 @@ def overlap(a, b):
     return inside / union
 
 
+# the outer eye corners of the iBUG 68 markup: the inter-ocular distance of the 300-W challenge
+inter_ocular_error = partial(
+    euclidean_distance_indexed_normalised_error, index1=36, index2=45
+)
+
+
 def evaluate(root, path):
     """Fit the test sets of LFPW and HELEN from the boxes of OpenCV's frontal face detector, with the
     fitter as a user gets it (loaded from its pickle). Of the detections of an image, the one with the
@@ -61,7 +69,7 @@ def evaluate(root, path):
     detect = load_opencv_frontal_face_detector()
     fitter = mio.import_pickle(path)()
     for folder in TESTING:
-        errors, missed = [], 0
+        errors, nme, missed = [], [], 0
         for p in image_paths(root, [folder]):
             image = mio.import_image(p)
             truth = image.landmarks["PTS"]
@@ -74,10 +82,16 @@ def evaluate(root, path):
                 continue
             result = fitter.fit_from_bb(image, best, gt_shape=truth)
             errors.append(result.final_error())
-        errors = np.array(errors)
+            nme.append(result.final_error(compute_error=inter_ocular_error))
+        errors, nme = np.array(errors), np.array(nme)
         print(
             f"{folder}: {len(errors)} faces fitted, {missed} not detected; error (normalised by the face size) "
             f"mean {errors.mean():.4f}, median {np.median(errors):.4f}, "
             f"{100 * np.mean(errors < 0.05):.0f}% below 0.05, {100 * np.mean(errors < 0.1):.0f}% below 0.1",
+            flush=True,
+        )
+        print(
+            f"{folder}: inter-ocular NME (outer eye corners) mean {100 * nme.mean():.2f}%, "
+            f"median {100 * np.median(nme):.2f}%, {100 * np.mean(nme > 0.08):.1f}% failures above 0.08",
             flush=True,
         )
