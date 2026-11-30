@@ -2,6 +2,7 @@ from __future__ import division
 import numpy as np
 from functools import partial
 import warnings
+from collections.abc import Sequence
 
 from menpo.feature import no_op
 from menpo.base import name_of_callable
@@ -241,7 +242,9 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
             # on an infinite list.
             image_batches = batch(images, batch_size)
         else:
-            image_batches = [list(images)]
+            # a sequence (such as a LazyList) is kept as it is: its images are made one at a time, and only the
+            # normalised images are kept in memory, not the full size originals as well
+            image_batches = [images if isinstance(images, Sequence) else list(images)]
 
         for k, image_batch in enumerate(image_batches):
             if k == 0:
