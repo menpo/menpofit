@@ -61,8 +61,8 @@ def main():
         diagonal=DIAGONAL,
         scales=(0.5, 1.0),
         patch_shape=[PATCH_SHAPE, PATCH_SHAPE],
-        max_shape_components=N_SHAPE[-1],
-        max_appearance_components=N_APPEARANCE[-1],
+        max_shape_components=N_SHAPE,
+        max_appearance_components=N_APPEARANCE,
         batch_size=100,
         verbose=True,
     )
@@ -86,7 +86,8 @@ def main():
         image_preprocess=image_greyscale_crop_preprocess,
     )
     path = args.out / filename_for_fitter("balanced_frontal_face_aam")
-    mio.export_pickle(wrapper, path, overwrite=True)
+    # protocol 4: the default one writes the arrays as text, which makes the file half as big again
+    mio.export_pickle(wrapper, path, overwrite=True, protocol=4)
     describe_file(path)
     if not args.no_evaluate:
         evaluate(args.root, path)
