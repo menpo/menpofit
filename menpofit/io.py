@@ -20,8 +20,8 @@ MENPOFIT_BINARY_VERSION = 1
 # The SHA-256 of every pretrained fitter of this binary version: a pickle can run
 # code, so a file that is not the one that was published is not loaded.
 PRETRAINED_FITTERS_SHA256 = {
-    "balanced_frontal_face_aam": "ada628a893216bdeec0b6678dc84467f29eb1da6e6f86f75521ca48c93a90a9a",
-    "frontal_face_sdm": "108c84298b16084b88915e5fbaec01a1063827eb93ef3957a81857c94a2506f3",
+    "balanced_frontal_face_aam": "ce1ebab5448717906953ea003193cee662f98fe590cfc56516596475be2e2421",
+    "frontal_face_sdm": "d3e81a68968a2ca4a686a14a6982c95b4df7bceedd00113dd03aa35fe06f4257",
 }
 
 # The pretrained fitters are trained on the 300-W data

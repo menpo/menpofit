@@ -97,7 +97,8 @@ def main():
         image_preprocess=image_greyscale_crop_preprocess,
     )
     path = args.out / filename_for_fitter("frontal_face_sdm")
-    mio.export_pickle(wrapper, path, overwrite=True)
+    # protocol 4: the default one writes the arrays as text, which makes the file half as big again
+    mio.export_pickle(wrapper, path, overwrite=True, protocol=4)
     describe_file(path)
     if not args.no_evaluate:
         evaluate(args.root, path)
