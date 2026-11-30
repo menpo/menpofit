@@ -1,20 +1,34 @@
 from __future__ import absolute_import  # or menpofit.math causes trouble!
+import hashlib
 from math import ceil
-import sys
+from pathlib import Path
 
 from urllib.request import urlopen
 
 from menpo.io import import_pickle
 
-from menpofit.base import menpofit_src_dir_path
-
-# The remote URL that should be queried to download pre-trained models
-MENPO_URL = "http://static.menpo.org"
+# The pretrained fitters are assets of a GitHub release of menpofit
+MENPOFIT_MODELS_URL = (
+    "https://github.com/menpo/menpofit/releases/download/pretrained-v1"
+)
 
 # All remote models are versioned based on a binary compatibility number.
 # This needs to be bumped every time an existing remote model is no longer
 # Compatible with this version of menpofit.
-MENPOFIT_BINARY_VERSION = 0
+MENPOFIT_BINARY_VERSION = 1
+
+# The SHA-256 of every pretrained fitter of this binary version: a pickle can run
+# code, so a file that is not the one that was published is not loaded.
+PRETRAINED_FITTERS_SHA256 = {
+    "balanced_frontal_face_aam": "ada628a893216bdeec0b6678dc84467f29eb1da6e6f86f75521ca48c93a90a9a",
+    "frontal_face_sdm": "108c84298b16084b88915e5fbaec01a1063827eb93ef3957a81857c94a2506f3",
+}
+
+# The pretrained fitters are trained on the 300-W data
+PRETRAINED_FITTERS_LICENCE = (
+    "The pretrained fitters are trained on the 300-W databases, whose licence is for "
+    "non-commercial research: do not use them for anything commercial."
+)
 
 
 def image_greyscale_crop_preprocess(image, pointcloud, crop_proportion=1.0):
@@ -95,9 +109,11 @@ class PickleWrappedFitter(object):
 
     Parameters
     ----------
-    fitter_cls : `Fitter`
+    fitter_cls : `Fitter` or ``None``
         A menpofit fitter class that will be constructed at unpickle time,
-        e.g. :map:`LucasKanadeAAMFitter`
+        e.g. :map:`LucasKanadeAAMFitter`. ``None`` if the fitter is trained
+        already (a :map:`SupervisedDescentFitter` is trained when it is made):
+        it is then the only element of ``fitter_args``.
     fitter_args : `tuple`
         A tuple of all args that need to be passed to ``fitter_cls`` at
         construction time e.g. ``(aam,)``
@@ -178,7 +194,10 @@ class PickleWrappedFitter(object):
         fit_from_shape_kwargs,
         image_preprocess=image_greyscale_crop_preprocess,
     ):
-        self.wrapped_fitter = fitter_cls(*fitter_args, **fitter_kwargs)
+        if fitter_cls is None:
+            (self.wrapped_fitter,) = fitter_args
+        else:
+            self.wrapped_fitter = fitter_cls(*fitter_args, **fitter_kwargs)
         self._fit_from_bb_kwargs = fit_from_bb_kwargs
         self._fit_from_shape_kwargs = fit_from_shape_kwargs
         self._image_preprocess = image_preprocess
@@ -283,23 +302,23 @@ class PickleWrappedFitter(object):
 
 def menpofit_data_dir_path():
     r"""
-    Returns a path to the ./data directory, creating it if needed.
+    Returns the path to the directory where the pretrained fitters are kept,
+    ``~/.cache/menpofit``, creating it if needed.
 
     Returns
     -------
     path : `Path`
         The path to the data directory (which will be instantiated)
     """
-    data_path = menpofit_src_dir_path() / "data"
-    if not data_path.exists():
-        data_path.mkdir()
+    data_path = Path.home() / ".cache" / "menpofit"
+    data_path.mkdir(parents=True, exist_ok=True)
     return data_path
 
 
 def filename_for_fitter(name):
     r"""
     Returns the filename of a fitter with the identifier ``name`` accounting
-    for the Python version and menpofit binary compatibility version number.
+    for the menpofit binary compatibility version number.
 
     Parameters
     ----------
@@ -311,9 +330,7 @@ def filename_for_fitter(name):
     filename : `str`
         The filename of the fitter
     """
-    return "{}_v{}_py{}.pkl".format(
-        name, MENPOFIT_BINARY_VERSION, sys.version_info.major
-    )
+    return "{}_v{}.pkl".format(name, MENPOFIT_BINARY_VERSION)
 
 
 def url_of_fitter(name):
@@ -331,7 +348,7 @@ def url_of_fitter(name):
         The URL that this fitter is stored at for this installation of
         menpofit
     """
-    return "{}/menpofit/{}".format(MENPO_URL, filename_for_fitter(name))
+    return "{}/{}".format(MENPOFIT_MODELS_URL, filename_for_fitter(name))
 
 
 def path_of_fitter(name):
@@ -400,10 +417,35 @@ def download_file(url, destination, verbose=False):
     req.close()
 
 
+def sha256_of_file(path):
+    r"""
+    The SHA-256 of a file, as a string of hexadecimal digits.
+
+    Parameters
+    ----------
+    path : `Path`
+        The file.
+
+    Returns
+    -------
+    digest : `str`
+        The digest.
+    """
+    digest = hashlib.sha256()
+    with open(str(path), "rb") as fp:
+        for chunk in iter(lambda: fp.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def load_fitter(name):
     r"""
     Load a fitter with identifier ``name``, pulling it from a remote URL if
-    needed.
+    needed. A downloaded file is only kept if it is the file that was
+    published (its SHA-256 is that of ``PRETRAINED_FITTERS_SHA256``).
+
+    The pretrained fitters are trained on the 300-W databases, whose licence is
+    for non-commercial research: do not use them for anything commercial.
 
     Parameters
     ----------
@@ -415,12 +457,31 @@ def load_fitter(name):
     fitter : `Fitter`
         A pre-trained menpofit `Fitter` that is ready to use.
     """
+    if name not in PRETRAINED_FITTERS_SHA256:
+        raise ValueError(
+            "There is no pretrained fitter called {!r}: they are {}.".format(
+                name, ", ".join(sorted(PRETRAINED_FITTERS_SHA256))
+            )
+        )
     path = path_of_fitter(name)
     if not path.exists():
         print("Downloading {} fitter".format(name))
+        print(PRETRAINED_FITTERS_LICENCE)
         url = url_of_fitter(name)
         print(url, path)
-        download_file(url, path, verbose=True)
+        partial_path = path.with_name(path.name + ".part")
+        try:
+            download_file(url, partial_path, verbose=True)
+            digest = sha256_of_file(partial_path)
+            if digest != PRETRAINED_FITTERS_SHA256[name]:
+                raise ValueError(
+                    "The file downloaded from {} is not the {} fitter that was "
+                    "published (SHA-256 {}).".format(url, name, digest)
+                )
+            partial_path.replace(path)
+        finally:
+            if partial_path.exists():
+                partial_path.unlink()
     # Load the pickle and immediately invoke it.
     try:
         return import_pickle(path)()

@@ -8,8 +8,8 @@ def load_balanced_frontal_face_fitter():
     68 facial landmark points (the standard IBUG68 markup).
 
     Note that the first time you invoke this function, menpofit will
-    download the fitter from Menpo's server. The fitter will then be stored
-    locally for future use.
+    download the fitter from the menpofit releases on GitHub, check it and
+    store it in ``~/.cache/menpofit`` for future use.
 
     The model is a :map:`PatchAAM` trained using the following parameters:
 
@@ -40,7 +40,9 @@ def load_balanced_frontal_face_fitter():
 
     Additionally, it is trained on LFPW trainset, HELEN trainset, IBUG and AFW
     datasets (3283 images in total), which are hosted in
-    http://ibug.doc.ic.ac.uk/resources/facial-point-annotations/.
+    http://ibug.doc.ic.ac.uk/resources/facial-point-annotations/. **Their
+    licence is for non-commercial research, which also applies to this
+    fitter: do not use it for anything commercial.**
 
     Returns
     -------

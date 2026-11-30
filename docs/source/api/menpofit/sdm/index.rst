@@ -81,3 +81,12 @@ appearance model.
     FullyParametricMeanTemplateNewton
     FullyParametricWeightsNewton
     FullyParametricProjectOutOPP
+
+Pretrained
+----------
+A fitter that is trained already and downloaded the first time it is loaded.
+
+.. toctree::
+    :maxdepth: 1
+
+    load_frontal_face_fitter
