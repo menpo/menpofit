@@ -66,7 +66,8 @@ New:
   for non-commercial research: **do not use them for anything commercial**. On the LFPW and
   HELEN test sets from the boxes of that detector the AAM and the SDM have the same median error
   (0.025, normalised by the face size); 99% of the faces of the SDM are fitted to below 0.1
-  against 91 to 94% for the AAM. ``tools/pretrained`` rebuilds and evaluates them.
+  against 91 to 94% for the AAM. Normalised by the inter-ocular distance (the 300-W standard) the
+  mean errors are 5.0% (LFPW) and 5.4% (HELEN) for the SDM and 5.7% and 7.5% for the AAM. ``tools/pretrained`` rebuilds and evaluates them.
 
 Fixes:
 
