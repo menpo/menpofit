@@ -58,8 +58,20 @@ New:
   Lucas-Kanade and with cascaded regression, ATM, CLM, unified AAM-CLM, APS, the SDM
   fitters, Lucas-Kanade alignment, ``DlibERT``) and the tests run the examples (`#136`_).
 
+- **Pretrained fitters** are downloaded from the ``pretrained-v1`` release of menpofit on
+  GitHub, checked against a SHA-256 and kept in ``~/.cache/menpofit``
+  (``menpofit.io.load_fitter``): ``menpofit.aam.load_balanced_frontal_face_fitter()`` and the
+  new ``menpofit.sdm.load_frontal_face_fitter()``, a ``RegularizedSDM`` tied to the frontal face
+  detector of OpenCV. Both were trained on the 3,283 training images of 300-W, whose licence is
+  for non-commercial research: **do not use them for anything commercial**. On the LFPW and
+  HELEN test sets from the boxes of that detector the AAM and the SDM have the same median error
+  (0.025, normalised by the face size); 99% of the faces of the SDM are fitted to below 0.1
+  against 91 to 94% for the AAM. ``tools/pretrained`` rebuilds and evaluates them.
+
 Fixes:
 
+- SDM training keeps a ``LazyList`` of images lazy (``list(images)`` made the full size
+  originals resident next to the normalised copies).
 - ``DlibERT`` could not be trained with NumPy 1.16 or newer: the points of a dlib detection
   were passed to ``np.vstack`` as a generator (`#137`_).
 
