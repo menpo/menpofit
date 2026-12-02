@@ -3,7 +3,6 @@ import pytest
 from menpo.shape import PointCloud
 from numpy.testing import assert_allclose
 
-from menpofit.test.models_smoke_test import training  # noqa: F401  (a fixture)
 from menpofit.clm.expert.ensemble import CorrelationFilterExpertEnsemble
 from menpofit.modelinstance import OrthoPDM
 from menpofit.sdm import SupervisedDescentFitter
@@ -49,11 +48,17 @@ def test_ecc_normalises_the_images_to_zero_mean_and_unit_norm():
     assert_allclose(image.pixels, pixels)  # the image it was given is not changed
 
 
-def test_masked_atm_instance_uses_the_patch_shape_of_its_scale(training):
+def test_masked_atm_instance_uses_the_patch_shape_of_its_scale():
     # this used to give build_patch_reference_frame the list of the patch shapes of all the scales
+    import menpo.io as mio
+
     from menpofit import atm
     from menpofit.test.models_smoke_test import PATCH, build_atm
 
+    image = mio.import_builtin_asset("takeo.ppm").as_greyscale()
+    training = [
+        image.rotate_ccw_about_centre(a).rescale(0.5) for a in (-6, -3, 0, 3, 6, 9)
+    ]
     model = build_atm(atm.MaskedATM, PATCH)(training).atm
     for scale_index in range(model.n_scales):
         assert model.instance(scale_index=scale_index).n_dims == 2
