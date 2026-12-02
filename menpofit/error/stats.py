@@ -1,15 +1,19 @@
-from __future__ import division
+from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING, cast, overload
 import numpy as np
 from scipy.integrate import simpson
 
-try:
-    import collections.abc as collections_abc
-except ImportError:
-    import collections as collections_abc
+import collections.abc as collections_abc
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from numpy.typing import NDArray
 
 
-def compute_cumulative_error(errors, bins):
+def compute_cumulative_error(
+    errors: Sequence[float] | NDArray[Any], bins: Sequence[float] | NDArray[Any]
+) -> list[float]:
     r"""
     Computes the values of the Cumulative Error Distribution (CED).
 
@@ -25,11 +29,12 @@ def compute_cumulative_error(errors, bins):
     ced : `list` of `float`
         The computed CED.
     """
-    n_errors = len(errors)
-    return [np.count_nonzero([errors <= x]) / n_errors for x in bins]
+    errors_arr = np.asarray(errors)
+    n_errors = len(errors_arr)
+    return [float(np.count_nonzero(errors_arr <= x)) / n_errors for x in bins]
 
 
-def mad(errors):
+def mad(errors: Sequence[float] | NDArray[Any]) -> float:
     r"""
     Computes the Median Absolute Deviation of a set of errors.
 
@@ -43,11 +48,17 @@ def mad(errors):
     mad : `float`
         The median absolute deviation value.
     """
-    med = np.median(errors)
-    return np.median(np.abs(errors - med))
+    errors_arr = np.asarray(errors)
+    med = np.median(errors_arr)
+    return float(np.median(np.abs(errors_arr - med)))
 
 
-def area_under_curve_and_failure_rate(errors, step_error, max_error, min_error=0.0):
+def area_under_curve_and_failure_rate(
+    errors: Sequence[float] | NDArray[Any],
+    step_error: float,
+    max_error: float,
+    min_error: float = 0.0,
+) -> tuple[float, float]:
     r"""
     Computes the Area Under the Curve (AUC) and Failure Rate (FR) of a given
     Cumulative Distribution Error (CED).
@@ -75,7 +86,42 @@ def area_under_curve_and_failure_rate(errors, step_error, max_error, min_error=0
     return simpson(ced, x=x_axis) / max_error, 1.0 - ced[-1]
 
 
-def compute_statistical_measures(errors, step_error, max_error, min_error=0.0):
+_Stats = tuple[float, float, float, float, float, float, float]
+_MultiStats = tuple[
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+]
+
+
+@overload
+def compute_statistical_measures(
+    errors: Sequence[Sequence[float]],
+    step_error: float,
+    max_error: float,
+    min_error: float = 0.0,
+) -> _MultiStats: ...
+
+
+@overload
+def compute_statistical_measures(
+    errors: Sequence[float] | NDArray[Any],
+    step_error: float,
+    max_error: float,
+    min_error: float = 0.0,
+) -> _Stats: ...
+
+
+def compute_statistical_measures(
+    errors: Sequence[float] | Sequence[Sequence[float]] | NDArray[Any],
+    step_error: float,
+    max_error: float,
+    min_error: float = 0.0,
+) -> _Stats | _MultiStats:
     r"""
     Computes various statistics given a set of errors that correspond to
     multiple images. It can also deal with multiple sets of errors that
@@ -114,31 +160,35 @@ def compute_statistical_measures(errors, step_error, max_error, min_error=0.0):
         The failure rate value.
     """
     if isinstance(errors[0], collections_abc.Iterable):
-        mean_val = []
-        std_val = []
-        median_val = []
-        mad_val = []
-        max_val = []
-        auc_val = []
-        fail_val = []
-        for e in errors:
-            mean_val.append(np.mean(e))
-            std_val.append(np.std(e))
-            median_val.append(np.median(e))
-            mad_val.append(mad(e))
-            max_val.append(np.max(e))
+        mean_l: list[float] = []
+        std_l: list[float] = []
+        median_l: list[float] = []
+        mad_l: list[float] = []
+        max_l: list[float] = []
+        auc_l: list[float] = []
+        fail_l: list[float] = []
+        for e in cast("Sequence[Sequence[float]]", errors):
+            mean_l.append(np.mean(e))
+            std_l.append(np.std(e))
+            median_l.append(np.median(e))
+            mad_l.append(mad(e))
+            max_l.append(np.max(e))
             auc_v, fail_v = area_under_curve_and_failure_rate(
                 e, step_error=step_error, max_error=max_error, min_error=min_error
             )
-            auc_val.append(auc_v)
-            fail_val.append(fail_v)
-    else:
-        mean_val = np.mean(errors)
-        std_val = np.std(errors)
-        median_val = np.median(errors)
-        mad_val = mad(errors)
-        max_val = np.max(errors)
-        auc_val, fail_val = area_under_curve_and_failure_rate(
-            errors, step_error=step_error, max_error=max_error, min_error=min_error
-        )
-    return mean_val, std_val, median_val, mad_val, max_val, auc_val, fail_val
+            auc_l.append(auc_v)
+            fail_l.append(fail_v)
+        return mean_l, std_l, median_l, mad_l, max_l, auc_l, fail_l
+    flat_errors = cast("Sequence[float]", errors)
+    auc_val, fail_val = area_under_curve_and_failure_rate(
+        flat_errors, step_error=step_error, max_error=max_error, min_error=min_error
+    )
+    return (
+        np.mean(errors),
+        np.std(errors),
+        np.median(errors),
+        mad(flat_errors),
+        np.max(errors),
+        auc_val,
+        fail_val,
+    )

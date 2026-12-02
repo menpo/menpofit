@@ -1,26 +1,35 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 from functools import wraps, partial
 import numpy as np
 
 from menpo.shape import PointCloud
 
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+    from collections.abc import Callable
+    from menpo.shape.pointcloud import PointCloud
 
-def pointcloud_to_points(wrapped):
+
+def pointcloud_to_points(wrapped: Callable[..., float]) -> Callable[..., float]:
     @wraps(wrapped)
-    def wrapper(*args, **kwargs):
-        args = list(args)
-        for index, arg in enumerate(args):
+    def wrapper(*args: Any, **kwargs: Any) -> float:
+        arg_list = list(args)
+        for index, arg in enumerate(arg_list):
             if isinstance(arg, PointCloud):
-                args[index] = arg.points
+                arg_list[index] = arg.points
         for key in kwargs:
             if isinstance(kwargs[key], PointCloud):
                 kwargs[key] = kwargs[key].points
-        return wrapped(*args, **kwargs)
+        return wrapped(*arg_list, **kwargs)
 
     return wrapper
 
 
 # BOUNDING BOX NORMALISERS
-def bb_area(shape):
+def bb_area(shape: NDArray[Any]) -> float:
     r"""
     Computes the area of the bounding box of the provided shape,
     i.e.
@@ -45,7 +54,7 @@ def bb_area(shape):
     return height * width
 
 
-def bb_perimeter(shape):
+def bb_perimeter(shape: NDArray[Any]) -> float:
     r"""
     Computes the perimeter of the bounding box of the provided shape, i.e.
 
@@ -69,7 +78,7 @@ def bb_perimeter(shape):
     return 2 * (height + width)
 
 
-def bb_avg_edge_length(shape):
+def bb_avg_edge_length(shape: NDArray[Any]) -> float:
     r"""
     Computes the average edge length of the bounding box of the provided shape,
     i.e.
@@ -94,7 +103,7 @@ def bb_avg_edge_length(shape):
     return 0.5 * (height + width)
 
 
-def bb_diagonal(shape):
+def bb_diagonal(shape: NDArray[Any]) -> float:
     r"""
     Computes the diagonal of the bounding box of the provided shape, i.e.
 
@@ -128,7 +137,7 @@ bb_norm_types = {
 
 # EUCLIDEAN AND ROOT MEAN SQUARE ERRORS
 @pointcloud_to_points
-def root_mean_square_error(shape, gt_shape):
+def root_mean_square_error(shape: NDArray[Any], gt_shape: NDArray[Any]) -> float:
     r"""
     Computes the root mean square error between two shapes, i.e.
 
@@ -155,7 +164,7 @@ def root_mean_square_error(shape, gt_shape):
 
 
 @pointcloud_to_points
-def euclidean_error(shape, gt_shape):
+def euclidean_error(shape: NDArray[Any], gt_shape: NDArray[Any]) -> float:
     r"""
     Computes the Euclidean error between two shapes, i.e.
 
@@ -183,7 +192,7 @@ def euclidean_error(shape, gt_shape):
 
 
 # DISTANCE NORMALISER
-def distance_two_indices(index1, index2, shape):
+def distance_two_indices(index1: int, index2: int, shape: NDArray[Any]) -> float:
     r"""
     Computes the Euclidean distance between two points of a shape, i.e.
 
@@ -214,8 +223,12 @@ def distance_two_indices(index1, index2, shape):
 # GENERIC NORMALISED ERROR FUNCTIONS
 @pointcloud_to_points
 def bb_normalised_error(
-    shape_error_f, shape, gt_shape, norm_shape=None, norm_type="avg_edge_length"
-):
+    shape_error_f: Callable[..., Any],
+    shape: NDArray[Any],
+    gt_shape: NDArray[Any],
+    norm_shape: NDArray[Any] | None = None,
+    norm_type: str = "avg_edge_length",
+) -> float:
     r"""
     Computes an error normalised by a measure based on the shape's bounding
     box, i.e.
@@ -266,7 +279,12 @@ def bb_normalised_error(
 
 
 @pointcloud_to_points
-def distance_normalised_error(shape_error_f, distance_norm_f, shape, gt_shape):
+def distance_normalised_error(
+    shape_error_f: Callable[..., Any],
+    distance_norm_f: Callable[..., Any],
+    shape: NDArray[Any],
+    gt_shape: NDArray[Any],
+) -> float:
     r"""
     Computes an error normalised by a distance measure between two shapes, i.e.
 
@@ -298,7 +316,13 @@ def distance_normalised_error(shape_error_f, distance_norm_f, shape, gt_shape):
 
 
 @pointcloud_to_points
-def distance_indexed_normalised_error(shape_error_f, index1, index2, shape, gt_shape):
+def distance_indexed_normalised_error(
+    shape_error_f: Callable[..., Any],
+    index1: int,
+    index2: int,
+    shape: NDArray[Any],
+    gt_shape: NDArray[Any],
+) -> float:
     r"""
     Computes an error normalised by the distance measure between two points
     of the ground truth shape, i.e.
@@ -336,8 +360,11 @@ def distance_indexed_normalised_error(shape_error_f, index1, index2, shape, gt_s
 
 # EUCLIDEAN AND ROOT MEAN SQUARE NORMALISED ERRORS
 def root_mean_square_bb_normalised_error(
-    shape, gt_shape, norm_shape=None, norm_type="avg_edge_length"
-):
+    shape: PointCloud,
+    gt_shape: PointCloud,
+    norm_shape: PointCloud | None = None,
+    norm_type: str = "avg_edge_length",
+) -> float:
     r"""
     Computes the root mean square error between two shapes normalised by a
     measure based on the ground truth shape's bounding box, i.e.
@@ -392,7 +419,9 @@ def root_mean_square_bb_normalised_error(
     )
 
 
-def root_mean_square_distance_normalised_error(shape, gt_shape, distance_norm_f):
+def root_mean_square_distance_normalised_error(
+    shape: PointCloud, gt_shape: PointCloud, distance_norm_f: Callable[..., Any]
+) -> float:
     r"""
     Computes the root mean square error between two shapes normalised by a
     distance measure between two shapes, i.e.
@@ -433,7 +462,9 @@ def root_mean_square_distance_normalised_error(shape, gt_shape, distance_norm_f)
     )
 
 
-def root_mean_square_distance_indexed_normalised_error(shape, gt_shape, index1, index2):
+def root_mean_square_distance_indexed_normalised_error(
+    shape: PointCloud, gt_shape: PointCloud, index1: int, index2: int
+) -> float:
     r"""
     Computes the root mean square error between two shapes normalised by the
     distance measure between two points of the ground truth shape, i.e.
@@ -479,8 +510,11 @@ def root_mean_square_distance_indexed_normalised_error(shape, gt_shape, index1, 
 
 
 def euclidean_bb_normalised_error(
-    shape, gt_shape, norm_shape=None, norm_type="avg_edge_length"
-):
+    shape: PointCloud,
+    gt_shape: PointCloud,
+    norm_shape: PointCloud | None = None,
+    norm_type: str = "avg_edge_length",
+) -> float:
     r"""
     Computes the Euclidean error between two shapes normalised by a measure
     based on the ground truth shape's bounding box, i.e.
@@ -536,7 +570,9 @@ def euclidean_bb_normalised_error(
     )
 
 
-def euclidean_distance_normalised_error(shape, gt_shape, distance_norm_f):
+def euclidean_distance_normalised_error(
+    shape: PointCloud, gt_shape: PointCloud, distance_norm_f: Callable[..., Any]
+) -> float:
     r"""
     Computes the Euclidean error between two shapes normalised by a distance
     measure between two shapes, i.e.
@@ -579,7 +615,9 @@ def euclidean_distance_normalised_error(shape, gt_shape, distance_norm_f):
     )
 
 
-def euclidean_distance_indexed_normalised_error(shape, gt_shape, index1, index2):
+def euclidean_distance_indexed_normalised_error(
+    shape: PointCloud, gt_shape: PointCloud, index1: int, index2: int
+) -> float:
     r"""
     Computes the Euclidean error between two shapes normalised by the
     distance measure between two points of the ground truth shape, i.e.

@@ -1,8 +1,15 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve
 from scipy.linalg.blas import get_blas_funcs
 
 from menpo.math import pca
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 
 class IRLRegression(object):
@@ -28,15 +35,21 @@ class IRLRegression(object):
         while solving).
     """
 
-    def __init__(self, alpha=0, bias=True, incrementable=False):
+    def __init__(
+        self, alpha: float = 0, bias: bool = True, incrementable: bool = False
+    ) -> None:
         self.alpha = alpha
         self.bias = bias
         self.incrementable = incrementable
-        self._W = None
-        self._XX = None
+        self._W: NDArray[Any] | None = None
+        self._XX: NDArray[Any] | None = None
+        self._XY: NDArray[Any] | None = None
+        self._x_sum: NDArray[Any]
+        self._y_sum: NDArray[Any]
+        self._n_samples: int
 
     @property
-    def W(self):
+    def W(self) -> NDArray[Any] | None:
         # an incrementable model is solved when its weights are needed, after
         # all the batches that were added
         if self._W is None and self._XX is not None:
@@ -44,14 +57,14 @@ class IRLRegression(object):
         return self._W
 
     @W.setter
-    def W(self, value):
+    def W(self, value: NDArray[Any] | None) -> None:
         self._W = value
 
-    def __getstate__(self):
+    def __getstate__(self) -> dict[str, Any]:
         self.W  # a model is saved solved
         return self.__dict__
 
-    def train(self, X, Y):
+    def train(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
         Train the regression model.
 
@@ -67,7 +80,7 @@ class IRLRegression(object):
         if not self.incrementable:
             self._solve()
 
-    def increment(self, X, Y):
+    def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
         Incrementally update the regression model.
 
@@ -88,7 +101,7 @@ class IRLRegression(object):
         self._accumulate(X, Y)
         self._W = None
 
-    def _accumulate(self, X, Y):
+    def _accumulate(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         # Ridge regression is W = (X^T X + alpha I)^-1 X^T Y, with X the features
         # (n_samples x n_features) and Y the targets (n_samples x n_dims). Both
         # products are sums over the samples, so they are accumulated over batches:
@@ -122,10 +135,11 @@ class IRLRegression(object):
             self._y_sum += Y.sum(axis=0, dtype=np.float64)
             self._n_samples += X.shape[0]
 
-    def _solve(self):
+    def _solve(self) -> None:
         # The factorisation overwrites its matrix: when the model can be
         # incremented, the sums are kept and a copy is factorised.
         XX, XY = self._XX, self._XY
+        assert XX is not None and XY is not None  # accumulated before solving
         if self.incrementable:
             XX = XX.copy(order="F")
         else:
@@ -157,7 +171,7 @@ class IRLRegression(object):
             weights.dtype, copy=False
         )
 
-    def predict(self, x):
+    def predict(self, x: NDArray[Any]) -> NDArray[Any]:
         r"""
         Makes a prediction using the trained regression model.
 
@@ -176,7 +190,9 @@ class IRLRegression(object):
                 x = np.hstack((x, np.ones(1)))
             else:
                 x = np.hstack((x, np.ones((x.shape[0], 1))))
-        return np.dot(x, self.W)
+        W = self.W
+        assert W is not None, "the model has not been trained"
+        return np.dot(x, W)
 
 
 class IIRLRegression(IRLRegression):
@@ -194,12 +210,12 @@ class IIRLRegression(IRLRegression):
         The regularization parameter of the Hessian.
     """
 
-    def __init__(self, alpha=0, bias=False, alpha2=0):
+    def __init__(self, alpha: float = 0, bias: bool = False, alpha2: int = 0) -> None:
         # TODO: Can we model the bias? May need to slice off of prediction?
         super(IIRLRegression, self).__init__(alpha=alpha, bias=False)
         self.alpha2 = alpha2
 
-    def train(self, X, Y):
+    def train(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
         Train the regression model.
 
@@ -213,6 +229,7 @@ class IIRLRegression(IRLRegression):
         # regularized linear regression exchanging the roles of X and Y
         super(IIRLRegression, self).train(Y, X)
         J = self.W
+        assert J is not None, "the model has not been trained"
         # solve the original problem by computing the pseudo-inverse of the
         # previous solution
         # Note that everything is transposed from the above exchanging of roles
@@ -221,7 +238,7 @@ class IIRLRegression(IRLRegression):
             np.fill_diagonal(H, self.alpha2 + np.diag(H))
         self.W = np.linalg.solve(H, J).T
 
-    def increment(self, X, Y):
+    def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
         Incrementally update the regression model.
 
@@ -240,6 +257,7 @@ class IIRLRegression(IRLRegression):
         # incremental least squares exchanging the roles of X and Y
         super(IIRLRegression, self).increment(Y, X)
         J = self.W
+        assert J is not None, "the model has not been trained"
         # solve the original problem by computing the pseudo-inverse of the
         # previous solution
         # Note that everything is transposed from the above exchanging of roles
@@ -248,7 +266,7 @@ class IIRLRegression(IRLRegression):
             np.fill_diagonal(H, self.alpha2 + np.diag(H))
         self.W = np.linalg.solve(H, J)
 
-    def predict(self, x):
+    def predict(self, x: NDArray[Any]) -> NDArray[Any]:
         r"""
         Makes a prediction using the trained regression model.
 
@@ -262,7 +280,9 @@ class IIRLRegression(IRLRegression):
         prediction : ``(n_dims,)`` `ndarray`
             The prediction vector.
         """
-        return np.dot(x, self.W)
+        W = self.W
+        assert W is not None, "the model has not been trained"
+        return np.dot(x, W)
 
 
 class PCRRegression(object):
@@ -278,13 +298,14 @@ class PCRRegression(object):
         If ``True``, a bias term is used.
     """
 
-    def __init__(self, variance=None, bias=True):
+    R: NDArray[Any]  # set by train
+    V: NDArray[Any]
+
+    def __init__(self, variance: float | None = None, bias: bool = True) -> None:
         self.variance = variance
         self.bias = bias
-        self.R = None
-        self.V = None
 
-    def train(self, X, Y):
+    def train(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
         Train the regression model.
 
@@ -312,7 +333,7 @@ class PCRRegression(object):
         # Perform PCR
         self.R = self.V.T.dot(np.linalg.inv(S)).dot(U.T).dot(Y)
 
-    def increment(self, X, Y):
+    def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
         Incrementally update the regression model.
 
@@ -330,7 +351,7 @@ class PCRRegression(object):
         """
         raise NotImplementedError()
 
-    def predict(self, x):
+    def predict(self, x: NDArray[Any]) -> NDArray[Any]:
         r"""
         Makes a prediction using the trained regression model.
 
@@ -366,12 +387,13 @@ class OptimalLinearRegression(object):
         If ``True``, a bias term is used.
     """
 
-    def __init__(self, variance=None, bias=True):
+    R: NDArray[Any]  # set by train
+
+    def __init__(self, variance: float | None = None, bias: bool = True) -> None:
         self.variance = variance
         self.bias = bias
-        self.R = None
 
-    def train(self, X, Y):
+    def train(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
         Train the regression model.
 
@@ -406,7 +428,7 @@ class OptimalLinearRegression(object):
 
         self.R = H.T.dot(np.linalg.pinv(X.dot(H.T)).dot(Y))
 
-    def increment(self, X, Y):
+    def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
         Incrementally update the regression model.
 
@@ -424,7 +446,7 @@ class OptimalLinearRegression(object):
         """
         raise NotImplementedError()
 
-    def predict(self, x):
+    def predict(self, x: NDArray[Any]) -> NDArray[Any]:
         r"""
         Makes a prediction using the trained regression model.
 
@@ -459,12 +481,13 @@ class OPPRegression(object):
         Whether to use a whitened PCA model.
     """
 
-    def __init__(self, bias=True, whiten=False):
+    R: NDArray[Any]  # set by train
+
+    def __init__(self, bias: bool = True, whiten: bool = False) -> None:
         self.bias = bias
-        self.R = None
         self.whiten = whiten
 
-    def train(self, X, Y):
+    def train(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
         Train the regression model.
 
@@ -490,7 +513,7 @@ class OPPRegression(object):
         # Skinny SVD
         self.R = U.dot(V)
 
-    def increment(self, X, Y):
+    def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
         Incrementally update the regression model.
 
@@ -508,7 +531,7 @@ class OPPRegression(object):
         """
         raise NotImplementedError()
 
-    def predict(self, x):
+    def predict(self, x: NDArray[Any]) -> NDArray[Any]:
         r"""
         Makes a prediction using the trained regression model.
 

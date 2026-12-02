@@ -1,12 +1,16 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import warnings
 import numpy as np
 
 from menpo.feature import no_op
+from menpo.image import Image, MaskedImage
 from menpo.visualize import print_dynamic
 from menpo.model import PCAModel
 from menpo.transform import Scale
-from menpo.shape import mean_pointcloud
+from menpo.shape import PointCloud, mean_pointcloud
 from menpo.base import name_of_callable
 
 from menpofit import checks
@@ -36,6 +40,40 @@ from menpofit.builder import (
     MenpoFitBuilderWarning,
     compute_reference_shape,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Sequence
+    from menpofit.aam.algorithm.lk import LucasKanadeBaseInterface, Sampling
+    from menpofit.builder import WarpTransformFactory
+    from numpy.typing import NDArray
+
+
+def _mean_image(model: PCAModel) -> Image:
+    # the appearance models of the AAMs are models of images
+    mean = model.mean()
+    assert isinstance(mean, Image)
+    return mean
+
+
+def _mean_masked_image(model: PCAModel) -> MaskedImage:
+    # the appearance models of the holistic AAMs are models of masked images
+    mean = model.mean()
+    assert isinstance(mean, MaskedImage)
+    return mean
+
+
+def _shape_instance(model: PCAModel, weights: NDArray[Any] | list[float]) -> PointCloud:
+    # the shape models are models of point clouds
+    instance = model.instance(weights, normalized_weights=True)
+    assert isinstance(instance, PointCloud)
+    return instance
+
+
+def _image_instance(model: PCAModel, weights: NDArray[Any] | list[float]) -> Image:
+    # the appearance models are models of images
+    instance = model.instance(weights, normalized_weights=True)
+    assert isinstance(instance, Image)
+    return instance
 
 
 class AAM(object):
@@ -123,42 +161,46 @@ class AAM(object):
 
     def __init__(
         self,
-        images,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        transform=DifferentiablePiecewiseAffine,
-        shape_model_cls=OrthoPDM,
-        max_shape_components=None,
-        max_appearance_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: Sequence[Any],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        transform: WarpTransformFactory | None = DifferentiablePiecewiseAffine,
+        shape_model_cls: Callable[..., OrthoPDM]
+        | Sequence[Callable[..., OrthoPDM]] = OrthoPDM,
+        max_shape_components: float | Sequence[float | None] | None = None,
+        max_appearance_components: float | Sequence[float | None] | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # Check parameters
         checks.check_diagonal(diagonal)
-        scales = checks.check_scales(scales)
-        n_scales = len(scales)
-        holistic_features = checks.check_callable(holistic_features, n_scales)
-        shape_model_cls = checks.check_callable(shape_model_cls, n_scales)
-        max_shape_components = checks.check_max_components(
-            max_shape_components, n_scales, "max_shape_components"
-        )
-        max_appearance_components = checks.check_max_components(
-            max_appearance_components, n_scales, "max_appearance_components"
-        )
+        scales_list = checks.check_scales(scales)
+        n_scales = len(scales_list)
         # Assign attributes
-        self.holistic_features = holistic_features
+        self.holistic_features: list[Callable[..., Any]] = checks.check_callable(
+            holistic_features, n_scales
+        )
+        # None for the patch-based AAM, which does not warp images
         self.transform = transform
         self.diagonal = diagonal
-        self.scales = scales
-        self.max_shape_components = max_shape_components
-        self.max_appearance_components = max_appearance_components
+        self.scales: list[float] = scales_list
+        self.max_shape_components: list[float | None] = checks.check_max_components(
+            max_shape_components, n_scales, "max_shape_components"
+        )
+        self.max_appearance_components: list[float | None] = (
+            checks.check_max_components(
+                max_appearance_components, n_scales, "max_appearance_components"
+            )
+        )
         self.reference_shape = reference_shape
-        self._shape_model_cls = shape_model_cls
-        self.shape_models = []
-        self.appearance_models = []
+        self._shape_model_cls: list[Callable[..., OrthoPDM]] = checks.check_callable(
+            shape_model_cls, n_scales
+        )
+        self.shape_models: list[OrthoPDM] = []
+        self.appearance_models: list[PCAModel] = []
         # Train AAM
         self._train(
             images, increment=False, group=group, verbose=verbose, batch_size=batch_size
@@ -166,16 +208,17 @@ class AAM(object):
 
     def _train(
         self,
-        images,
-        increment=False,
-        group=None,
-        shape_forgetting_factor=1.0,
-        appearance_forgetting_factor=1.0,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: Sequence[Image],
+        increment: bool = False,
+        group: str | None = None,
+        shape_forgetting_factor: float = 1.0,
+        appearance_forgetting_factor: float = 1.0,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # If batch_size is not None, then we may have a generator, else we
         # assume we have a list.
+        image_batches: Iterable[Sequence[Image]]
         if batch_size is not None:
             # Create a generator of fixed sized batches. Will still work even
             # on an infinite list.
@@ -225,23 +268,25 @@ class AAM(object):
 
     def _train_batch(
         self,
-        image_batch,
-        increment=False,
-        group=None,
-        verbose=False,
-        shape_forgetting_factor=1.0,
-        appearance_forgetting_factor=1.0,
-    ):
+        image_batch: Sequence[Image],
+        increment: bool = False,
+        group: str | None = None,
+        verbose: bool = False,
+        shape_forgetting_factor: float = 1.0,
+        appearance_forgetting_factor: float = 1.0,
+    ) -> None:
+        reference_shape = self.reference_shape
+        assert reference_shape is not None  # set by _train
         # Rescale to existing reference shape
-        image_batch = rescale_images_to_reference_shape(
-            image_batch, group, self.reference_shape, verbose=verbose
+        rescaled_images = rescale_images_to_reference_shape(
+            image_batch, group, reference_shape, verbose=verbose
         )
 
         # Build models at each scale
         if verbose:
             print_dynamic("- Building models\n")
 
-        feature_images = []
+        feature_images: list[Image] = []
         # for each scale (low --> high)
         for j in range(self.n_scales):
             if verbose:
@@ -250,12 +295,12 @@ class AAM(object):
                 else:
                     scale_prefix = "  - "
             else:
-                scale_prefix = None
+                scale_prefix = ""
 
             # Handle holistic features
             if j == 0 and self.holistic_features[j] == no_op:
                 # Saves a lot of memory
-                feature_images = image_batch
+                feature_images = rescaled_images
             elif (
                 j == 0 or self.holistic_features[j] is not self.holistic_features[j - 1]
             ):
@@ -263,17 +308,20 @@ class AAM(object):
                 # the loop or the features at this scale are different from
                 # the features at the previous scale
                 feature_images = compute_features(
-                    image_batch,
+                    rescaled_images,
                     self.holistic_features[j],
                     prefix=scale_prefix,
                     verbose=verbose,
                 )
             # handle scales
+            scaled_images: list[Image]
             if self.scales[j] != 1:
                 # Scale feature images only if scale is different than 1
-                scaled_images = scale_images(
+                scaled = scale_images(
                     feature_images, self.scales[j], prefix=scale_prefix, verbose=verbose
                 )
+                assert isinstance(scaled, list)  # no transforms were asked for
+                scaled_images = scaled
             else:
                 scaled_images = feature_images
 
@@ -297,7 +345,7 @@ class AAM(object):
             # moves when we are incrementing, and we need a consistent
             # reference frame.
             scaled_reference_shape = Scale(self.scales[j], n_dims=2).apply(
-                self.reference_shape
+                reference_shape
             )
             warped_images = self._warp_images(
                 scaled_images,
@@ -315,10 +363,9 @@ class AAM(object):
             if not increment:
                 appearance_model = PCAModel(warped_images)
                 # trim appearance model if required
-                if self.max_appearance_components[j] is not None:
-                    appearance_model.trim_components_inplace(
-                        self.max_appearance_components[j]
-                    )
+                max_components = self.max_appearance_components[j]
+                if max_components is not None:
+                    appearance_model.trim_components_inplace(max_components)
                 # add appearance model to the list
                 self.appearance_models.append(appearance_model)
             else:
@@ -327,23 +374,22 @@ class AAM(object):
                     warped_images, forgetting_factor=appearance_forgetting_factor
                 )
                 # trim appearance model if required
-                if self.max_appearance_components[j] is not None:
-                    self.appearance_models[j].trim_components_inplace(
-                        self.max_appearance_components[j]
-                    )
+                max_components = self.max_appearance_components[j]
+                if max_components is not None:
+                    self.appearance_models[j].trim_components_inplace(max_components)
 
             if verbose:
                 print_dynamic("{}Done\n".format(scale_prefix))
 
     def increment(
         self,
-        images,
-        group=None,
-        shape_forgetting_factor=1.0,
-        appearance_forgetting_factor=1.0,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: Sequence[Image],
+        group: str | None = None,
+        shape_forgetting_factor: float = 1.0,
+        appearance_forgetting_factor: float = 1.0,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         r"""
         Method to increment the trained AAM with a new set of training images.
 
@@ -387,12 +433,19 @@ class AAM(object):
             batch_size=batch_size,
         )
 
-    def _build_shape_model(self, shapes, scale_index):
+    def _build_shape_model(
+        self, shapes: list[PointCloud], scale_index: int
+    ) -> OrthoPDM:
         return self._shape_model_cls[scale_index](
             shapes, max_n_components=self.max_shape_components[scale_index]
         )
 
-    def _increment_shape_model(self, shapes, scale_index, forgetting_factor=None):
+    def _increment_shape_model(
+        self,
+        shapes: list[PointCloud],
+        scale_index: int,
+        forgetting_factor: float = 1.0,
+    ) -> None:
         self.shape_models[scale_index].increment(
             shapes,
             forgetting_factor=forgetting_factor,
@@ -400,20 +453,32 @@ class AAM(object):
         )
 
     def _warp_images(
-        self, images, shapes, reference_shape, scale_index, prefix, verbose
-    ):
+        self,
+        images: list[Image],
+        shapes: list[PointCloud],
+        reference_shape: PointCloud,
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> Sequence[Image]:
         reference_frame = build_reference_frame(reference_shape)
         return warp_images(
             images,
             shapes,
             reference_frame,
-            self.transform,
+            self._warp_transform,
             prefix=prefix,
             verbose=verbose,
         )
 
     @property
-    def n_scales(self):
+    def _warp_transform(self) -> WarpTransformFactory:
+        # only the patch-based AAM has no warp, and it does not warp images
+        assert self.transform is not None
+        return self.transform
+
+    @property
+    def n_scales(self) -> int:
         """
         Returns the number of scales.
 
@@ -422,10 +487,15 @@ class AAM(object):
         return len(self.scales)
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         return "Holistic Active Appearance Model"
 
-    def instance(self, shape_weights=None, appearance_weights=None, scale_index=-1):
+    def instance(
+        self,
+        shape_weights: NDArray[Any] | list[float] | None = None,
+        appearance_weights: NDArray[Any] | list[float] | None = None,
+        scale_index: int = -1,
+    ) -> Image:
         r"""
         Generates a novel AAM instance given a set of shape and appearance
         weights. If no weights are provided, then the mean AAM instance is
@@ -456,12 +526,12 @@ class AAM(object):
         sm = self.shape_models[scale_index].model
         am = self.appearance_models[scale_index]
 
-        shape_instance = sm.instance(shape_weights, normalized_weights=True)
-        appearance_instance = am.instance(appearance_weights, normalized_weights=True)
+        shape_instance = _shape_instance(sm, shape_weights)
+        appearance_instance = _image_instance(am, appearance_weights)
 
         return self._instance(scale_index, shape_instance, appearance_instance)
 
-    def random_instance(self, scale_index=-1):
+    def random_instance(self, scale_index: int = -1) -> Image:
         r"""
         Generates a random instance of the AAM.
 
@@ -480,25 +550,33 @@ class AAM(object):
 
         # TODO: this bit of logic should to be transferred down to PCAModel
         shape_weights = np.random.randn(sm.n_components)
-        shape_instance = sm.instance(shape_weights, normalized_weights=True)
+        shape_instance = _shape_instance(sm, shape_weights)
         appearance_weights = np.random.randn(am.n_components)
-        appearance_instance = am.instance(appearance_weights, normalized_weights=True)
+        appearance_instance = _image_instance(am, appearance_weights)
 
         return self._instance(scale_index, shape_instance, appearance_instance)
 
-    def _instance(self, scale_index, shape_instance, appearance_instance):
-        template = self.appearance_models[scale_index].mean()
+    def _instance(
+        self,
+        scale_index: int,
+        shape_instance: PointCloud,
+        appearance_instance: Image,
+    ) -> Image:
+        assert isinstance(appearance_instance, MaskedImage)
+        template = _mean_image(self.appearance_models[scale_index])
         landmarks = template.landmarks["source"]
 
         reference_frame = build_reference_frame(shape_instance)
 
-        transform = self.transform(reference_frame.landmarks["source"], landmarks)
+        transform = self._warp_transform(reference_frame.landmarks["source"], landmarks)
 
         return appearance_instance.as_unmasked(copy=False).warp_to_mask(
             reference_frame.mask, transform, warp_landmarks=True
         )
 
-    def build_fitter_interfaces(self, sampling):
+    def build_fitter_interfaces(
+        self, sampling: Sequence[Sampling]
+    ) -> list[LucasKanadeBaseInterface]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface. It
         only applies in case you wish to fit the AAM with a Lucas-Kanade
@@ -517,11 +595,11 @@ class AAM(object):
         fitter_interfaces : `list`
             The `list` of Lucas-Kanade interface per scale.
         """
-        interfaces = []
+        interfaces: list[LucasKanadeBaseInterface] = []
         for am, sm, s in zip(self.appearance_models, self.shape_models, sampling):
-            template = am.mean()
+            template = _mean_masked_image(am)
             md_transform = OrthoMDTransform(
-                sm, self.transform, source=template.landmarks["source"]
+                sm, self._warp_transform, source=template.landmarks["source"]
             )
             interface = LucasKanadeStandardInterface(
                 am, md_transform, template, sampling=s
@@ -529,7 +607,9 @@ class AAM(object):
             interfaces.append(interface)
         return interfaces
 
-    def appearance_reconstructions(self, appearance_parameters, n_iters_per_scale):
+    def appearance_reconstructions(
+        self, appearance_parameters: list[NDArray[Any]], n_iters_per_scale: list[int]
+    ) -> list[Image] | list[NDArray[Any]]:
         r"""
         Method that generates the appearance reconstructions given a set of
         appearance parameters. This is to be combined with a :map:`AAMResult`
@@ -553,16 +633,17 @@ class AAM(object):
             `List` of the appearance reconstructions that correspond to the
             provided parameters.
         """
-        appearance_reconstructions = []
+        appearance_reconstructions: list[Image] = []
         previous = 0
         for scale, n_iters in enumerate(n_iters_per_scale):
             for c in appearance_parameters[previous : previous + n_iters + 1]:
                 instance = self.appearance_models[scale].instance(c)
+                assert isinstance(instance, Image)
                 appearance_reconstructions.append(instance)
             previous = n_iters + 1
         return appearance_reconstructions
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _aam_str(self)
 
 
@@ -634,19 +715,20 @@ class MaskedAAM(AAM):
 
     def __init__(
         self,
-        images,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        patch_shape=(17, 17),
-        shape_model_cls=OrthoPDM,
-        max_shape_components=None,
-        max_appearance_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: Sequence[Any],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        patch_shape: tuple[int, int] | Sequence[tuple[int, int]] = (17, 17),
+        shape_model_cls: Callable[..., OrthoPDM]
+        | Sequence[Callable[..., OrthoPDM]] = OrthoPDM,
+        max_shape_components: float | Sequence[float | None] | None = None,
+        max_appearance_components: float | Sequence[float | None] | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # Check arguments
         n_scales = len(checks.check_scales(scales))
         self.patch_shape = checks.check_patch_shape(patch_shape, n_scales)
@@ -667,8 +749,14 @@ class MaskedAAM(AAM):
         )
 
     def _warp_images(
-        self, images, shapes, reference_shape, scale_index, prefix, verbose
-    ):
+        self,
+        images: list[Image],
+        shapes: list[PointCloud],
+        reference_shape: PointCloud,
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> Sequence[Image]:
         reference_frame = build_patch_reference_frame(
             reference_shape, patch_shape=self.patch_shape[scale_index]
         )
@@ -676,30 +764,36 @@ class MaskedAAM(AAM):
             images,
             shapes,
             reference_frame,
-            self.transform,
+            self._warp_transform,
             prefix=prefix,
             verbose=verbose,
         )
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         return "Masked Active Appearance Model"
 
-    def _instance(self, scale_index, shape_instance, appearance_instance):
-        template = self.appearance_models[scale_index].mean()
+    def _instance(
+        self,
+        scale_index: int,
+        shape_instance: PointCloud,
+        appearance_instance: Image,
+    ) -> Image:
+        assert isinstance(appearance_instance, MaskedImage)
+        template = _mean_image(self.appearance_models[scale_index])
         landmarks = template.landmarks["source"]
 
         reference_frame = build_patch_reference_frame(
             shape_instance, patch_shape=self.patch_shape[scale_index]
         )
 
-        transform = self.transform(reference_frame.landmarks["source"], landmarks)
+        transform = self._warp_transform(reference_frame.landmarks["source"], landmarks)
 
         return appearance_instance.as_unmasked(copy=False).warp_to_mask(
             reference_frame.mask, transform, warp_landmarks=True
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _aam_str(self)
 
 
@@ -770,19 +864,20 @@ class LinearAAM(AAM):
 
     def __init__(
         self,
-        images,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        transform=DifferentiableThinPlateSplines,
-        shape_model_cls=OrthoPDM,
-        max_shape_components=None,
-        max_appearance_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: Sequence[Any],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        transform: WarpTransformFactory = DifferentiableThinPlateSplines,
+        shape_model_cls: Callable[..., OrthoPDM]
+        | Sequence[Callable[..., OrthoPDM]] = OrthoPDM,
+        max_shape_components: float | Sequence[float | None] | None = None,
+        max_appearance_components: float | Sequence[float | None] | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         super(LinearAAM, self).__init__(
             images,
             group=group,
@@ -799,27 +894,36 @@ class LinearAAM(AAM):
         )
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         r"""
         Returns a string containing name of the model.
         :type: `string`
         """
         return "Linear Active Appearance Model"
 
-    def _build_shape_model(self, shapes, scale_index):
+    def _build_shape_model(
+        self, shapes: list[PointCloud], scale_index: int
+    ) -> OrthoPDM:
         mean_aligned_shape = mean_pointcloud(align_shapes(shapes))
         self.n_landmarks = mean_aligned_shape.n_points
         self.reference_frame = build_reference_frame(mean_aligned_shape)
-        dense_shapes = densify_shapes(shapes, self.reference_frame, self.transform)
+        dense_shapes = densify_shapes(
+            shapes, self.reference_frame, self._warp_transform
+        )
 
         # Build dense shape model
         max_sc = self.max_shape_components[scale_index]
         return self._shape_model_cls[scale_index](dense_shapes, max_n_components=max_sc)
 
-    def _increment_shape_model(self, shapes, scale_index, forgetting_factor=1.0):
+    def _increment_shape_model(
+        self,
+        shapes: list[PointCloud],
+        scale_index: int,
+        forgetting_factor: float = 1.0,
+    ) -> None:
         aligned_shapes = align_shapes(shapes)
         dense_shapes = densify_shapes(
-            aligned_shapes, self.reference_frame, self.transform
+            aligned_shapes, self.reference_frame, self._warp_transform
         )
         # Increment shape model
         self.shape_models[scale_index].increment(
@@ -829,22 +933,35 @@ class LinearAAM(AAM):
         )
 
     def _warp_images(
-        self, images, shapes, reference_shape, scale_index, prefix, verbose
-    ):
+        self,
+        images: list[Image],
+        shapes: list[PointCloud],
+        reference_shape: PointCloud,
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> Sequence[Image]:
         return warp_images(
             images,
             shapes,
             self.reference_frame,
-            self.transform,
+            self._warp_transform,
             prefix=prefix,
             verbose=verbose,
         )
 
     # TODO: implement me!
-    def _instance(self, scale_index, shape_instance, appearance_instance):
+    def _instance(
+        self,
+        scale_index: int,
+        shape_instance: PointCloud,
+        appearance_instance: Image,
+    ) -> Image:
         raise NotImplementedError()
 
-    def build_fitter_interfaces(self, sampling):
+    def build_fitter_interfaces(
+        self, sampling: Sequence[Sampling]
+    ) -> list[LucasKanadeBaseInterface]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface. It
         only applies in case you wish to fit the AAM with a Lucas-Kanade
@@ -863,10 +980,11 @@ class LinearAAM(AAM):
         fitter_interfaces : `list`
             The `list` of Lucas-Kanade interface per scale.
         """
-        interfaces = []
+        interfaces: list[LucasKanadeBaseInterface] = []
         for am, sm, s in zip(self.appearance_models, self.shape_models, sampling):
-            template = am.mean()
+            template = _mean_masked_image(am)
             # This is pretty hacky as we just steal the OrthoPDM's PCAModel
+            assert self.reference_shape is not None  # set by _train
             md_transform = LinearOrthoMDTransform(sm.model, self.reference_shape)
             interface = LucasKanadeLinearInterface(
                 am, md_transform, template, sampling=s
@@ -874,7 +992,7 @@ class LinearAAM(AAM):
             interfaces.append(interface)
         return interfaces
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _aam_str(self)
 
 
@@ -944,19 +1062,20 @@ class LinearMaskedAAM(AAM):
 
     def __init__(
         self,
-        images,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        patch_shape=(17, 17),
-        shape_model_cls=OrthoPDM,
-        max_shape_components=None,
-        max_appearance_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: Sequence[Any],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        patch_shape: tuple[int, int] | Sequence[tuple[int, int]] = (17, 17),
+        shape_model_cls: Callable[..., OrthoPDM]
+        | Sequence[Callable[..., OrthoPDM]] = OrthoPDM,
+        max_shape_components: float | Sequence[float | None] | None = None,
+        max_appearance_components: float | Sequence[float | None] | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # Check arguments
         n_scales = len(checks.check_scales(scales))
         self.patch_shape = checks.check_patch_shape(patch_shape, n_scales)
@@ -977,28 +1096,37 @@ class LinearMaskedAAM(AAM):
         )
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         r"""
         Returns a string containing name of the model.
         :type: `string`
         """
         return "Linear Masked Active Appearance Model"
 
-    def _build_shape_model(self, shapes, scale_index):
+    def _build_shape_model(
+        self, shapes: list[PointCloud], scale_index: int
+    ) -> OrthoPDM:
         mean_aligned_shape = mean_pointcloud(align_shapes(shapes))
         self.n_landmarks = mean_aligned_shape.n_points
         self.reference_frame = build_patch_reference_frame(
             mean_aligned_shape, patch_shape=self.patch_shape[scale_index]
         )
-        dense_shapes = densify_shapes(shapes, self.reference_frame, self.transform)
+        dense_shapes = densify_shapes(
+            shapes, self.reference_frame, self._warp_transform
+        )
         # Build dense shape model
         max_sc = self.max_shape_components[scale_index]
         return self._shape_model_cls[scale_index](dense_shapes, max_n_components=max_sc)
 
-    def _increment_shape_model(self, shapes, scale_index, forgetting_factor=1.0):
+    def _increment_shape_model(
+        self,
+        shapes: list[PointCloud],
+        scale_index: int,
+        forgetting_factor: float = 1.0,
+    ) -> None:
         aligned_shapes = align_shapes(shapes)
         dense_shapes = densify_shapes(
-            aligned_shapes, self.reference_frame, self.transform
+            aligned_shapes, self.reference_frame, self._warp_transform
         )
         # Increment shape model
         self.shape_models[scale_index].increment(
@@ -1008,22 +1136,35 @@ class LinearMaskedAAM(AAM):
         )
 
     def _warp_images(
-        self, images, shapes, reference_shape, scale_index, prefix, verbose
-    ):
+        self,
+        images: list[Image],
+        shapes: list[PointCloud],
+        reference_shape: PointCloud,
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> Sequence[Image]:
         return warp_images(
             images,
             shapes,
             self.reference_frame,
-            self.transform,
+            self._warp_transform,
             prefix=prefix,
             verbose=verbose,
         )
 
     # TODO: implement me!
-    def _instance(self, scale_index, shape_instance, appearance_instance):
+    def _instance(
+        self,
+        scale_index: int,
+        shape_instance: PointCloud,
+        appearance_instance: Image,
+    ) -> Image:
         raise NotImplementedError()
 
-    def build_fitter_interfaces(self, sampling):
+    def build_fitter_interfaces(
+        self, sampling: Sequence[Sampling]
+    ) -> list[LucasKanadeBaseInterface]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface. It
         only applies in case you wish to fit the AAM with a Lucas-Kanade
@@ -1042,10 +1183,11 @@ class LinearMaskedAAM(AAM):
         fitter_interfaces : `list`
             The `list` of Lucas-Kanade interface per scale.
         """
-        interfaces = []
+        interfaces: list[LucasKanadeBaseInterface] = []
         for am, sm, s in zip(self.appearance_models, self.shape_models, sampling):
-            template = am.mean()
+            template = _mean_masked_image(am)
             # This is pretty hacky as we just steal the OrthoPDM's PCAModel
+            assert self.reference_shape is not None  # set by _train
             md_transform = LinearOrthoMDTransform(sm.model, self.reference_shape)
             interface = LucasKanadeLinearInterface(
                 am, md_transform, template, sampling=s
@@ -1053,7 +1195,7 @@ class LinearMaskedAAM(AAM):
             interfaces.append(interface)
         return interfaces
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _aam_str(self)
 
 
@@ -1131,20 +1273,21 @@ class PatchAAM(AAM):
 
     def __init__(
         self,
-        images,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        patch_shape=(17, 17),
-        patch_normalisation=no_op,
-        shape_model_cls=OrthoPDM,
-        max_shape_components=None,
-        max_appearance_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: Sequence[Any],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        patch_shape: tuple[int, int] | Sequence[tuple[int, int]] = (17, 17),
+        patch_normalisation: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        shape_model_cls: Callable[..., OrthoPDM]
+        | Sequence[Callable[..., OrthoPDM]] = OrthoPDM,
+        max_shape_components: float | Sequence[float | None] | None = None,
+        max_appearance_components: float | Sequence[float | None] | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         n_scales = len(checks.check_scales(scales))
         self.patch_shape = checks.check_patch_shape(patch_shape, n_scales)
         self.patch_normalisation = checks.check_callable(patch_normalisation, n_scales)
@@ -1165,7 +1308,7 @@ class PatchAAM(AAM):
         )
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         r"""
         Returns a string containing name of the model.
         :type: `string`
@@ -1173,8 +1316,14 @@ class PatchAAM(AAM):
         return "Patch-based Active Appearance Model"
 
     def _warp_images(
-        self, images, shapes, reference_shape, scale_index, prefix, verbose
-    ):
+        self,
+        images: list[Image],
+        shapes: list[PointCloud],
+        reference_shape: PointCloud,
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> Sequence[Image]:
         return extract_patches(
             images,
             shapes,
@@ -1184,10 +1333,17 @@ class PatchAAM(AAM):
             verbose=verbose,
         )
 
-    def _instance(self, scale_index, shape_instance, appearance_instance):
+    def _instance(  # type: ignore[override]  # patch AAM instances are (shape, patches) pairs
+        self,
+        scale_index: int,
+        shape_instance: PointCloud,
+        appearance_instance: Image,
+    ) -> tuple[PointCloud, Image]:
         return shape_instance, appearance_instance
 
-    def build_fitter_interfaces(self, sampling):
+    def build_fitter_interfaces(
+        self, sampling: Sequence[Sampling]
+    ) -> list[LucasKanadeBaseInterface]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface. It
         only applies in case you wish to fit the AAM with a Lucas-Kanade
@@ -1206,11 +1362,11 @@ class PatchAAM(AAM):
         fitter_interfaces : `list`
             The `list` of Lucas-Kanade interface per scale.
         """
-        interfaces = []
+        interfaces: list[LucasKanadeBaseInterface] = []
         for j, (am, sm, s) in enumerate(
             zip(self.appearance_models, self.shape_models, sampling)
         ):
-            template = am.mean()
+            template = _mean_image(am)
             interface = LucasKanadePatchInterface(
                 am,
                 sm,
@@ -1222,7 +1378,9 @@ class PatchAAM(AAM):
             interfaces.append(interface)
         return interfaces
 
-    def appearance_reconstructions(self, appearance_parameters, n_iters_per_scale):
+    def appearance_reconstructions(
+        self, appearance_parameters: list[NDArray[Any]], n_iters_per_scale: list[int]
+    ) -> list[NDArray[Any]]:
         r"""
         Method that generates the appearance reconstructions given a set of
         appearance parameters. This is to be combined with a :map:`AAMResult`
@@ -1246,23 +1404,25 @@ class PatchAAM(AAM):
             List of the appearance reconstructions that correspond to the
             provided parameters.
         """
-        appearance_reconstructions = []
+        appearance_reconstructions: list[NDArray[Any]] = []
         previous = 0
         for scale, n_iters in enumerate(n_iters_per_scale):
             for c in appearance_parameters[previous : previous + n_iters + 1]:
-                instance = self.appearance_models[scale].instance(c).pixels
-                appearance_reconstructions.append(instance)
+                instance = self.appearance_models[scale].instance(c)
+                assert isinstance(instance, Image)
+                appearance_reconstructions.append(instance.pixels)
             previous = n_iters + 1
         return appearance_reconstructions
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _aam_str(self)
 
 
-def _aam_str(aam):
+def _aam_str(aam: AAM) -> str:
     if aam.diagonal is not None:
         diagonal = aam.diagonal
     else:
+        assert aam.reference_shape is not None  # set by _train
         y, x = aam.reference_shape.range()
         diagonal = np.sqrt(x**2 + y**2)
 
@@ -1291,7 +1451,7 @@ def _aam_str(aam):
     if hasattr(aam, "patch_shape"):
         for k in range(len(scales_info)):
             scales_info[k] += "\n     - Patch shape: {}".format(aam.patch_shape[k])
-    scales_info = "\n".join(scales_info)
+    scales_info_text = "\n".join(scales_info)
 
     if aam.transform is not None:
         transform_str = "Images warped with {} transform".format(
@@ -1310,7 +1470,7 @@ def _aam_str(aam):
         transform=transform_str,
         diagonal=diagonal,
         scales=aam.scales,
-        scales_info=scales_info,
+        scales_info=scales_info_text,
     )
     return cls_str
 

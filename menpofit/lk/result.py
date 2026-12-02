@@ -1,7 +1,15 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING, NoReturn
 from menpofit.result import (
     ParametricIterativeResult,
     MultiScaleParametricIterativeResult,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
 
 
 class LucasKanadeAlgorithmResult(ParametricIterativeResult):
@@ -35,13 +43,13 @@ class LucasKanadeAlgorithmResult(ParametricIterativeResult):
 
     def __init__(
         self,
-        shapes,
-        homogeneous_parameters,
-        initial_shape=None,
-        image=None,
-        gt_shape=None,
-        costs=None,
-    ):
+        shapes: Sequence[Any],
+        homogeneous_parameters: Sequence[Any],
+        initial_shape: PointCloud | None = None,
+        image: Image | None = None,
+        gt_shape: PointCloud | None = None,
+        costs: Sequence[float] | None = None,
+    ) -> None:
         super(LucasKanadeAlgorithmResult, self).__init__(
             shapes=shapes,
             shape_parameters=homogeneous_parameters,
@@ -53,7 +61,7 @@ class LucasKanadeAlgorithmResult(ParametricIterativeResult):
         self._homogeneous_parameters = homogeneous_parameters
 
     @property
-    def homogeneous_parameters(self):
+    def homogeneous_parameters(self) -> Sequence[Any]:
         r"""
         Returns the `list` of parameters of the homogeneous transform
         obtained at each iteration of the fitting process. The `list`
@@ -92,13 +100,13 @@ class LucasKanadeResult(MultiScaleParametricIterativeResult):
 
     def __init__(
         self,
-        results,
-        scales,
-        affine_transforms,
-        scale_transforms,
-        image=None,
-        gt_shape=None,
-    ):
+        results: Sequence[Any],
+        scales: Sequence[Any],
+        affine_transforms: Sequence[Any],
+        scale_transforms: Sequence[Any],
+        image: Image | None = None,
+        gt_shape: PointCloud | None = None,
+    ) -> None:
         super(LucasKanadeResult, self).__init__(
             results=results,
             scales=scales,
@@ -108,14 +116,14 @@ class LucasKanadeResult(MultiScaleParametricIterativeResult):
             gt_shape=gt_shape,
         )
         # Create parameters list
-        self._homogeneous_parameters = []
+        self._homogeneous_parameters: list[Any] = []
         for r in results:
             self._homogeneous_parameters += r.homogeneous_parameters
         # Correct n_iters
         self._n_iters -= len(scales)
 
     @property
-    def homogeneous_parameters(self):
+    def homogeneous_parameters(self) -> Sequence[Any]:
         r"""
         Returns the `list` of parameters of the homogeneous transform
         obtained at each iteration of the fitting process. The `list`
@@ -127,6 +135,6 @@ class LucasKanadeResult(MultiScaleParametricIterativeResult):
         return self._homogeneous_parameters
 
     @property
-    def shape_parameters(self):
+    def shape_parameters(self) -> NoReturn:
         # Use homogeneous_parameters instead.
         raise AttributeError

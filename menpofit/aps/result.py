@@ -1,7 +1,27 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 from menpofit.result import (
     ParametricIterativeResult,
     MultiScaleParametricIterativeResult,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from menpo.visualize.base import Renderer
+    from menpo.visualize.types import (
+        Colours,
+        FigureId,
+        FigureSize,
+        FontName,
+        FontWeight,
+        Limits,
+        MarkerStyle,
+        Ticks,
+    )
 
 
 class APSAlgorithmResult(ParametricIterativeResult):
@@ -48,15 +68,15 @@ class APSAlgorithmResult(ParametricIterativeResult):
 
     def __init__(
         self,
-        shapes,
-        shape_parameters,
-        initial_shape=None,
-        image=None,
-        gt_shape=None,
-        appearance_costs=None,
-        deformation_costs=None,
-        costs=None,
-    ):
+        shapes: Sequence[Any],
+        shape_parameters: Sequence[Any],
+        initial_shape: PointCloud | None = None,
+        image: Image | None = None,
+        gt_shape: PointCloud | None = None,
+        appearance_costs: Sequence[float] | None = None,
+        deformation_costs: Sequence[float] | None = None,
+        costs: Sequence[float] | None = None,
+    ) -> None:
         super(APSAlgorithmResult, self).__init__(
             shapes=shapes,
             shape_parameters=shape_parameters,
@@ -69,7 +89,7 @@ class APSAlgorithmResult(ParametricIterativeResult):
         self._deformation_costs = deformation_costs
 
     @property
-    def appearance_costs(self):
+    def appearance_costs(self) -> Sequence[float] | None:
         r"""
         Returns a `list` with the appearance cost per iteration. It returns
         ``None`` if the costs are not computed.
@@ -79,7 +99,7 @@ class APSAlgorithmResult(ParametricIterativeResult):
         return self._appearance_costs
 
     @property
-    def deformation_costs(self):
+    def deformation_costs(self) -> Sequence[float] | None:
         r"""
         Returns a `list` with the deformation cost per iteration. It returns
         ``None`` if the costs are not computed.
@@ -123,13 +143,13 @@ class APSResult(MultiScaleParametricIterativeResult):
 
     def __init__(
         self,
-        results,
-        scales,
-        affine_transforms,
-        scale_transforms,
-        image=None,
-        gt_shape=None,
-    ):
+        results: Sequence[Any],
+        scales: Sequence[Any],
+        affine_transforms: Sequence[Any],
+        scale_transforms: Sequence[Any],
+        image: Image | None = None,
+        gt_shape: PointCloud | None = None,
+    ) -> None:
         super(APSResult, self).__init__(
             results=results,
             scales=scales,
@@ -139,20 +159,20 @@ class APSResult(MultiScaleParametricIterativeResult):
             gt_shape=gt_shape,
         )
         # Create appearance costs list
-        self._appearance_costs = None
+        self._appearance_costs: list[float] | None = None
         if results[0].appearance_costs is not None:
             self._appearance_costs = []
             for r in results:
                 self._appearance_costs += r.appearance_costs
         # Create deformation costs list
-        self._deformation_costs = None
+        self._deformation_costs: list[float] | None = None
         if results[0].deformation_costs is not None:
             self._deformation_costs = []
             for r in results:
                 self._deformation_costs += r.deformation_costs
 
     @property
-    def appearance_costs(self):
+    def appearance_costs(self) -> list[float] | None:
         r"""
         Returns a `list` with the appearance cost per iteration. It returns
         ``None`` if the costs are not computed.
@@ -162,7 +182,7 @@ class APSResult(MultiScaleParametricIterativeResult):
         return self._appearance_costs
 
     @property
-    def deformation_costs(self):
+    def deformation_costs(self) -> list[float] | None:
         r"""
         Returns a `list` with the deformation cost per iteration. It returns
         ``None`` if the costs are not computed.
@@ -173,32 +193,32 @@ class APSResult(MultiScaleParametricIterativeResult):
 
     def plot_costs(
         self,
-        figure_id=None,
-        new_figure=False,
-        render_lines=True,
-        line_colour="b",
-        line_style="-",
-        line_width=2,
-        render_markers=True,
-        marker_style="o",
-        marker_size=4,
-        marker_face_colour="b",
-        marker_edge_colour="k",
-        marker_edge_width=1.0,
-        render_axes=True,
-        axes_font_name="sans-serif",
-        axes_font_size=10,
-        axes_font_style="normal",
-        axes_font_weight="normal",
-        axes_x_limits=0.0,
-        axes_y_limits=None,
-        axes_x_ticks=None,
-        axes_y_ticks=None,
-        figure_size=(10, 6),
-        render_grid=True,
-        grid_line_style="--",
-        grid_line_width=0.5,
-    ):
+        figure_id: FigureId | None = None,
+        new_figure: bool = False,
+        render_lines: bool = True,
+        line_colour: Colours | None = "b",
+        line_style: str = "-",
+        line_width: float = 2,
+        render_markers: bool = True,
+        marker_style: MarkerStyle = "o",
+        marker_size: int = 4,
+        marker_face_colour: Colours | None = "b",
+        marker_edge_colour: Colours | None = "k",
+        marker_edge_width: float = 1.0,
+        render_axes: bool = True,
+        axes_font_name: FontName = "sans-serif",
+        axes_font_size: int = 10,
+        axes_font_style: str = "normal",
+        axes_font_weight: FontWeight = "normal",
+        axes_x_limits: Limits = 0.0,
+        axes_y_limits: Limits | None = None,
+        axes_x_ticks: Ticks | None = None,
+        axes_y_ticks: Ticks | None = None,
+        figure_size: FigureSize = (10, 6),
+        render_grid: bool = True,
+        grid_line_style: str = "--",
+        grid_line_width: float = 0.5,
+    ) -> Renderer:
         r"""
         Plot of the cost function evolution at each fitting iteration.
 

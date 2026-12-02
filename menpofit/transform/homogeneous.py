@@ -1,8 +1,15 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 
 from menpo.transform import Affine, AlignmentAffine, Similarity, AlignmentSimilarity
 
 from menpofit.differentiable import DP, DX
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 
 class DifferentiableAffine(Affine, DP, DX):
@@ -11,7 +18,7 @@ class DifferentiableAffine(Affine, DP, DX):
     with respect to spatial changes, as well as its parametrisation.
     """
 
-    def d_dp(self, points):
+    def d_dp(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The derivative with respect to the parametrisation changes evaluated at
         points.
@@ -32,7 +39,7 @@ class DifferentiableAffine(Affine, DP, DX):
         """
         return affine_d_dp(self, points)
 
-    def d_dx(self, points):
+    def d_dx(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The first order derivative with respect to spatial changes evaluated at
         points.
@@ -65,7 +72,7 @@ class DifferentiableAlignmentAffine(AlignmentAffine, DP, DX):
     derivative with respect to spatial changes, as well as its parametrisation.
     """
 
-    def as_non_alignment(self):
+    def as_non_alignment(self) -> DifferentiableAffine:
         r"""
         Returns the non-alignment version of the transform.
 
@@ -73,7 +80,7 @@ class DifferentiableAlignmentAffine(AlignmentAffine, DP, DX):
         """
         return DifferentiableAffine(self.h_matrix, skip_checks=True)
 
-    def d_dp(self, points):
+    def d_dp(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The derivative with respect to the parametrisation changes evaluated at
         points.
@@ -94,7 +101,7 @@ class DifferentiableAlignmentAffine(AlignmentAffine, DP, DX):
         """
         return affine_d_dp(self, points)
 
-    def d_dx(self, points):
+    def d_dx(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The first order derivative with respect to spatial changes evaluated at
         points.
@@ -126,7 +133,7 @@ class DifferentiableSimilarity(Similarity, DP, DX):
     derivative  with respect to spatial changes, as well as its parametrisation.
     """
 
-    def d_dp(self, points):
+    def d_dp(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The derivative with respect to the parametrisation changes evaluated at
         points.
@@ -147,7 +154,7 @@ class DifferentiableSimilarity(Similarity, DP, DX):
         """
         return similarity_d_dp(self, points)
 
-    def d_dx(self, points):
+    def d_dx(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The first order derivative with respect to spatial changes evaluated at
         points.
@@ -180,7 +187,7 @@ class DifferentiableAlignmentSimilarity(AlignmentSimilarity, DP, DX):
     derivative with respect to spatial changes, as well as its parametrisation.
     """
 
-    def as_non_alignment(self):
+    def as_non_alignment(self) -> DifferentiableSimilarity:
         r"""
         Returns the non-alignment version of the transform.
 
@@ -188,7 +195,7 @@ class DifferentiableAlignmentSimilarity(AlignmentSimilarity, DP, DX):
         """
         return DifferentiableSimilarity(self.h_matrix, skip_checks=True)
 
-    def d_dp(self, points):
+    def d_dp(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The derivative with respect to the parametrisation changes evaluated at
         points.
@@ -209,7 +216,7 @@ class DifferentiableAlignmentSimilarity(AlignmentSimilarity, DP, DX):
         """
         return similarity_d_dp(self, points)
 
-    def d_dx(self, points):
+    def d_dx(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The first order derivative with respect to spatial changes evaluated at
         points.
@@ -235,7 +242,7 @@ class DifferentiableAlignmentSimilarity(AlignmentSimilarity, DP, DX):
         return affine_d_dx(self)
 
 
-def affine_d_dx(affine):
+def affine_d_dx(affine: Affine) -> NDArray[Any]:
     r"""
     The first order derivative of an Affine transform with respect to spatial
     changes evaluated at points.
@@ -268,7 +275,7 @@ def affine_d_dx(affine):
     return affine.linear_component[None, ...]
 
 
-def affine_d_dp(self, points):
+def affine_d_dp(self: Affine, points: NDArray[Any]) -> NDArray[Any]:
     r"""
     The first order derivative of this Affine transform wrt parameter
     changes evaluated at points.
@@ -326,7 +333,7 @@ def affine_d_dp(self, points):
     return jac
 
 
-def similarity_d_dp(sim, points):
+def similarity_d_dp(sim: Similarity, points: NDArray[Any]) -> NDArray[Any]:
     r"""
     Computes the Jacobian of the transform w.r.t the parameters.
 
@@ -386,7 +393,13 @@ def similarity_d_dp(sim, points):
     return jac
 
 
-def _apply_jacobian_mask(sim, jac, param_mask, row_index, points):
+def _apply_jacobian_mask(
+    sim: Similarity,
+    jac: NDArray[Any],
+    param_mask: NDArray[Any],
+    row_index: int,
+    points: NDArray[Any],
+) -> None:
     # make a mask for a single points jacobian
     full_mask = np.zeros((sim.n_parameters, sim.n_dims), dtype=bool)
     # fill the mask in for the ith axis

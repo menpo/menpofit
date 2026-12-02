@@ -1,8 +1,12 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, cast, TYPE_CHECKING
+
 import warnings
 import numpy as np
 
 from menpo.feature import no_op
+from menpo.image import MaskedImage
 from menpo.visualize import print_dynamic
 from menpo.transform import Scale
 from menpo.shape import mean_pointcloud
@@ -35,6 +39,14 @@ from .algorithm import (
     ATMLucasKanadeLinearInterface,
     ATMLucasKanadePatchInterface,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Sequence
+    from menpofit.builder import WarpTransformFactory
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.modelinstance import OrthoPDM
+    from numpy.typing import NDArray
 
 
 class ATM(object):
@@ -104,38 +116,40 @@ class ATM(object):
 
     def __init__(
         self,
-        template,
-        shapes,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        transform=DifferentiablePiecewiseAffine,
-        shape_model_cls=OrthoPDM,
-        max_shape_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        template: Image,
+        shapes: Iterable[PointCloud],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        transform: WarpTransformFactory = DifferentiablePiecewiseAffine,
+        shape_model_cls: Callable[..., OrthoPDM]
+        | Sequence[Callable[..., OrthoPDM]] = OrthoPDM,
+        max_shape_components: float | Sequence[float | None] | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # Check arguments
         checks.check_diagonal(diagonal)
-        scales = checks.check_scales(scales)
-        n_scales = len(scales)
-        holistic_features = checks.check_callable(holistic_features, n_scales)
-        max_shape_components = checks.check_max_components(
-            max_shape_components, n_scales, "max_shape_components"
-        )
-        shape_model_cls = checks.check_callable(shape_model_cls, n_scales)
+        scales_list = checks.check_scales(scales)
+        n_scales = len(scales_list)
         # Assign attributes
-        self.holistic_features = holistic_features
+        self.holistic_features: list[Callable[..., Any]] = checks.check_callable(
+            holistic_features, n_scales
+        )
         self.transform = transform
         self.diagonal = diagonal
-        self.scales = scales
-        self.max_shape_components = max_shape_components
+        self.scales: list[float] = scales_list
+        self.max_shape_components: list[float | None] = checks.check_max_components(
+            max_shape_components, n_scales, "max_shape_components"
+        )
         self.reference_shape = reference_shape
-        self.shape_models = []
-        self.warped_templates = []
-        self._shape_model_cls = shape_model_cls
+        self.shape_models: list[OrthoPDM] = []
+        self.warped_templates: list[Image] = []
+        self._shape_model_cls: list[Callable[..., OrthoPDM]] = checks.check_callable(
+            shape_model_cls, n_scales
+        )
         # Train ATM
         self._train(
             template,
@@ -148,20 +162,20 @@ class ATM(object):
 
     def _train(
         self,
-        template,
-        shapes,
-        increment=False,
-        group=None,
-        shape_forgetting_factor=1.0,
-        verbose=False,
-        batch_size=None,
-    ):
+        template: Image,
+        shapes: Iterable[PointCloud],
+        increment: bool = False,
+        group: str | None = None,
+        shape_forgetting_factor: float = 1.0,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # If batch_size is not None, then we may have a generator, else we
         # assume we have a list.
         if batch_size is not None:
             # Create a generator of fixed sized batches. Will still work even
             # on an infinite list.
-            shape_batches = batch(shapes, batch_size)
+            shape_batches: Iterable[Sequence[PointCloud]] = batch(shapes, batch_size)
         else:
             shape_batches = [list(shapes)]
 
@@ -182,7 +196,7 @@ class ATM(object):
                         )
                     checks.check_trilist(shape_batch[0], self.transform)
                     self.reference_shape = compute_reference_shape(
-                        shape_batch, self.diagonal, verbose=verbose
+                        list(shape_batch), self.diagonal, verbose=verbose
                     )
 
                 # Rescale the template the reference shape
@@ -200,7 +214,7 @@ class ATM(object):
             # Train each batch
             self._train_batch(
                 template,
-                shape_batch,
+                list(shape_batch),
                 increment=increment,
                 group=group,
                 shape_forgetting_factor=shape_forgetting_factor,
@@ -209,13 +223,13 @@ class ATM(object):
 
     def _train_batch(
         self,
-        template,
-        shape_batch,
-        increment=False,
-        group=None,
-        shape_forgetting_factor=1.0,
-        verbose=False,
-    ):
+        template: Image,
+        shape_batch: list[PointCloud],
+        increment: bool = False,
+        group: str | None = None,
+        shape_forgetting_factor: float = 1.0,
+        verbose: bool = False,
+    ) -> None:
         # build models at each scale
         if verbose:
             print_dynamic("- Building models\n")
@@ -229,7 +243,7 @@ class ATM(object):
                 else:
                     scale_prefix = "  - "
             else:
-                scale_prefix = None
+                scale_prefix = ""
 
             # Handle features
             if j == 0 or self.holistic_features[j] is not self.holistic_features[j - 1]:
@@ -250,7 +264,9 @@ class ATM(object):
                 )
                 # Extract potentially rescaled shapes
                 scale_transform = Scale(scale_factor=self.scales[j], n_dims=2)
-                scale_shapes = [scale_transform.apply(s) for s in shape_batch]
+                scale_shapes: list[PointCloud] = [
+                    scale_transform.apply(s) for s in shape_batch
+                ]
             else:
                 scaled_images = feature_images
                 scale_shapes = shape_batch
@@ -271,6 +287,7 @@ class ATM(object):
             # reference shape, computed here. This is because the mean
             # moves when we are incrementing, and we need a consistent
             # reference frame.
+            assert self.reference_shape is not None  # set when training the first batch
             scaled_reference_shape = Scale(self.scales[j], n_dims=2).apply(
                 self.reference_shape
             )
@@ -289,13 +306,13 @@ class ATM(object):
 
     def increment(
         self,
-        template,
-        shapes,
-        group=None,
-        shape_forgetting_factor=1.0,
-        verbose=False,
-        batch_size=None,
-    ):
+        template: Image,
+        shapes: Iterable[PointCloud],
+        group: str | None = None,
+        shape_forgetting_factor: float = 1.0,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         r"""
         Method to increment the trained ATM with a new set of training shapes
         and a new template.
@@ -334,12 +351,17 @@ class ATM(object):
             batch_size=batch_size,
         )
 
-    def _build_shape_model(self, shapes, scale_index):
+    def _build_shape_model(self, shapes: Sequence[Any], scale_index: int) -> OrthoPDM:
         return self._shape_model_cls[scale_index](
             shapes, max_n_components=self.max_shape_components[scale_index]
         )
 
-    def _increment_shape_model(self, shapes, scale_index, forgetting_factor=None):
+    def _increment_shape_model(
+        self,
+        shapes: list[PointCloud],
+        scale_index: int,
+        forgetting_factor: float = 1.0,
+    ) -> None:
         self.shape_models[scale_index].increment(
             shapes,
             forgetting_factor=forgetting_factor,
@@ -347,8 +369,14 @@ class ATM(object):
         )
 
     def _warp_template(
-        self, template, group, reference_shape, scale_index, prefix, verbose
-    ):
+        self,
+        template: Image,
+        group: str | None,
+        reference_shape: PointCloud,
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> list[Any]:
         reference_frame = build_reference_frame(reference_shape)
         shape = template.landmarks[group]
         return warp_images(
@@ -361,7 +389,7 @@ class ATM(object):
         )
 
     @property
-    def n_scales(self):
+    def n_scales(self) -> int:
         """
         Returns the number of scales.
 
@@ -370,10 +398,14 @@ class ATM(object):
         return len(self.scales)
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         return "Holistic Active Template Model"
 
-    def instance(self, shape_weights=None, scale_index=-1):
+    def instance(
+        self,
+        shape_weights: list[float] | NDArray[Any] | None = None,
+        scale_index: int = -1,
+    ) -> Image | tuple[PointCloud, Image]:
         r"""
         Generates a novel ATM instance given a set of shape weights. If no
         weights are provided, the mean ATM instance is returned.
@@ -398,10 +430,15 @@ class ATM(object):
         sm = self.shape_models[scale_index].model
         template = self.warped_templates[scale_index]
 
-        shape_instance = sm.instance(shape_weights, normalized_weights=True)
+        # the shape model is built from point clouds
+        shape_instance = cast(
+            "PointCloud", sm.instance(shape_weights, normalized_weights=True)
+        )
         return self._instance(shape_instance, template, scale_index)
 
-    def random_instance(self, scale_index=-1):
+    def random_instance(
+        self, scale_index: int = -1
+    ) -> Image | tuple[PointCloud, Image]:
         r"""
         Generates a random instance of the ATM.
 
@@ -420,22 +457,28 @@ class ATM(object):
 
         # TODO: this bit of logic should to be transferred down to PCAModel
         shape_weights = np.random.randn(sm.n_components)
-        shape_instance = sm.instance(shape_weights, normalized_weights=True)
+        # the shape model is built from point clouds
+        shape_instance = cast(
+            "PointCloud", sm.instance(shape_weights, normalized_weights=True)
+        )
 
         return self._instance(shape_instance, template, scale_index)
 
-    def _instance(self, shape_instance, template, scale_index=-1):
+    def _instance(
+        self, shape_instance: PointCloud, template: Image, scale_index: int = -1
+    ) -> Image | tuple[PointCloud, Image]:
         landmarks = template.landmarks["source"]
 
         reference_frame = build_reference_frame(shape_instance)
 
         transform = self.transform(reference_frame.landmarks["source"], landmarks)
 
+        assert isinstance(template, MaskedImage)
         return template.as_unmasked(copy=False).warp_to_mask(
             reference_frame.mask, transform, warp_landmarks=True
         )
 
-    def build_fitter_interfaces(self, sampling):
+    def build_fitter_interfaces(self, sampling: Sequence[Any]) -> list[Any]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface.
 
@@ -461,7 +504,7 @@ class ATM(object):
             interfaces.append(interface)
         return interfaces
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _atm_str(self)
 
 
@@ -524,18 +567,18 @@ class MaskedATM(ATM):
 
     def __init__(
         self,
-        template,
-        shapes,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        patch_shape=(17, 17),
-        max_shape_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        template: Image,
+        shapes: Iterable[PointCloud],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        patch_shape: Sequence[Any] = (17, 17),
+        max_shape_components: float | Sequence[float | None] | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # Check arguments
         self.patch_shape = checks.check_patch_shape(
             patch_shape, len(checks.check_scales(scales))
@@ -556,8 +599,14 @@ class MaskedATM(ATM):
         )
 
     def _warp_template(
-        self, template, group, reference_shape, scale_index, prefix, verbose
-    ):
+        self,
+        template: Image,
+        group: str | None,
+        reference_shape: PointCloud,
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> list[Any]:
         reference_frame = build_patch_reference_frame(
             reference_shape, patch_shape=self.patch_shape[scale_index]
         )
@@ -572,23 +621,28 @@ class MaskedATM(ATM):
         )
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         return "Masked Active Template Model"
 
-    def _instance(self, shape_instance, template, scale_index=-1):
+    def _instance(
+        self, shape_instance: PointCloud, template: Image, scale_index: int = -1
+    ) -> Image | tuple[PointCloud, Image]:
         landmarks = template.landmarks["source"]
 
         reference_frame = build_patch_reference_frame(
-            shape_instance, patch_shape=self.patch_shape[scale_index]
+            shape_instance,
+            patch_shape=self.patch_shape[scale_index],
         )
 
         transform = self.transform(reference_frame.landmarks["source"], landmarks)
 
+        assert isinstance(template, MaskedImage)
+        assert isinstance(template, MaskedImage)
         return template.as_unmasked().warp_to_mask(
             reference_frame.mask, transform, warp_landmarks=True
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _atm_str(self)
 
 
@@ -650,18 +704,18 @@ class LinearATM(ATM):
 
     def __init__(
         self,
-        template,
-        shapes,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        transform=DifferentiableThinPlateSplines,
-        max_shape_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        template: Image,
+        shapes: Iterable[PointCloud],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        transform: WarpTransformFactory = DifferentiableThinPlateSplines,
+        max_shape_components: float | Sequence[float | None] | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         super(LinearATM, self).__init__(
             template,
             shapes,
@@ -677,14 +731,14 @@ class LinearATM(ATM):
         )
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         r"""
         Returns a string containing name of the model.
         :type: `string`
         """
         return "Linear Active Template Model"
 
-    def _build_shape_model(self, shapes, scale_index):
+    def _build_shape_model(self, shapes: Sequence[Any], scale_index: int) -> OrthoPDM:
         mean_aligned_shape = mean_pointcloud(align_shapes(shapes))
         self.n_landmarks = mean_aligned_shape.n_points
         self.reference_frame = build_reference_frame(mean_aligned_shape)
@@ -694,7 +748,12 @@ class LinearATM(ATM):
         max_sc = self.max_shape_components[scale_index]
         return self._shape_model_cls[scale_index](dense_shapes, max_n_components=max_sc)
 
-    def _increment_shape_model(self, shapes, scale_index, forgetting_factor=1.0):
+    def _increment_shape_model(
+        self,
+        shapes: list[PointCloud],
+        scale_index: int,
+        forgetting_factor: float = 1.0,
+    ) -> None:
         aligned_shapes = align_shapes(shapes)
         dense_shapes = densify_shapes(
             aligned_shapes, self.reference_frame, self.transform
@@ -707,8 +766,14 @@ class LinearATM(ATM):
         )
 
     def _warp_template(
-        self, template, group, reference_shape, scale_index, prefix, verbose
-    ):
+        self,
+        template: Image,
+        group: str | None,
+        reference_shape: PointCloud,
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> list[Any]:
         shape = template.landmarks[group]
         return warp_images(
             [template],
@@ -720,10 +785,12 @@ class LinearATM(ATM):
         )
 
     # TODO: implement me!
-    def _instance(self, shape_instance, template, scale_index=-1):
+    def _instance(
+        self, shape_instance: PointCloud, template: Image, scale_index: int = -1
+    ) -> Image | tuple[PointCloud, Image]:
         raise NotImplementedError()
 
-    def build_fitter_interfaces(self, sampling):
+    def build_fitter_interfaces(self, sampling: Sequence[Any]) -> list[Any]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface.
 
@@ -741,14 +808,16 @@ class LinearATM(ATM):
             The `list` of Lucas-Kanade interface per scale.
         """
         interfaces = []
+        reference_shape = self.reference_shape
+        assert reference_shape is not None  # set by training
         for wt, sm, s in zip(self.warped_templates, self.shape_models, sampling):
             # This is pretty hacky as we just steal the OrthoPDM's PCAModel
-            md_transform = LinearOrthoMDTransform(sm.model, self.reference_shape)
+            md_transform = LinearOrthoMDTransform(sm.model, reference_shape)
             interface = ATMLucasKanadeLinearInterface(md_transform, wt, sampling=s)
             interfaces.append(interface)
         return interfaces
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _atm_str(self)
 
 
@@ -810,18 +879,18 @@ class LinearMaskedATM(ATM):
 
     def __init__(
         self,
-        template,
-        shapes,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        patch_shape=(17, 17),
-        max_shape_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        template: Image,
+        shapes: Iterable[PointCloud],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        patch_shape: Sequence[Any] = (17, 17),
+        max_shape_components: float | Sequence[float | None] | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # Check arguments
         self.patch_shape = checks.check_patch_shape(
             patch_shape, len(checks.check_scales(scales))
@@ -842,14 +911,14 @@ class LinearMaskedATM(ATM):
         )
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         r"""
         Returns a string containing name of the model.
         :type: `string`
         """
         return "Linear Masked Active Template Model"
 
-    def _build_shape_model(self, shapes, scale_index):
+    def _build_shape_model(self, shapes: Sequence[Any], scale_index: int) -> OrthoPDM:
         mean_aligned_shape = mean_pointcloud(align_shapes(shapes))
         self.n_landmarks = mean_aligned_shape.n_points
         self.reference_frame = build_patch_reference_frame(
@@ -860,7 +929,12 @@ class LinearMaskedATM(ATM):
         max_sc = self.max_shape_components[scale_index]
         return self._shape_model_cls[scale_index](dense_shapes, max_n_components=max_sc)
 
-    def _increment_shape_model(self, shapes, scale_index, forgetting_factor=1.0):
+    def _increment_shape_model(
+        self,
+        shapes: list[PointCloud],
+        scale_index: int,
+        forgetting_factor: float = 1.0,
+    ) -> None:
         aligned_shapes = align_shapes(shapes)
         dense_shapes = densify_shapes(
             aligned_shapes, self.reference_frame, self.transform
@@ -873,8 +947,14 @@ class LinearMaskedATM(ATM):
         )
 
     def _warp_template(
-        self, template, group, reference_shape, scale_index, prefix, verbose
-    ):
+        self,
+        template: Image,
+        group: str | None,
+        reference_shape: PointCloud,
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> list[Any]:
         shape = template.landmarks[group]
         return warp_images(
             [template],
@@ -886,10 +966,12 @@ class LinearMaskedATM(ATM):
         )
 
     # TODO: implement me!
-    def _instance(self, shape_instance, template, scale_index=-1):
+    def _instance(
+        self, shape_instance: PointCloud, template: Image, scale_index: int = -1
+    ) -> Image | tuple[PointCloud, Image]:
         raise NotImplementedError()
 
-    def build_fitter_interfaces(self, sampling):
+    def build_fitter_interfaces(self, sampling: Sequence[Any]) -> list[Any]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface.
 
@@ -907,14 +989,16 @@ class LinearMaskedATM(ATM):
             The `list` of Lucas-Kanade interface per scale.
         """
         interfaces = []
+        reference_shape = self.reference_shape
+        assert reference_shape is not None  # set by training
         for wt, sm, s in zip(self.warped_templates, self.shape_models, sampling):
             # This is pretty hacky as we just steal the OrthoPDM's PCAModel
-            md_transform = LinearOrthoMDTransform(sm.model, self.reference_shape)
+            md_transform = LinearOrthoMDTransform(sm.model, reference_shape)
             interface = ATMLucasKanadeLinearInterface(md_transform, wt, sampling=s)
             interfaces.append(interface)
         return interfaces
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _atm_str(self)
 
 
@@ -976,19 +1060,19 @@ class PatchATM(ATM):
 
     def __init__(
         self,
-        template,
-        shapes,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        patch_shape=(17, 17),
-        patch_normalisation=no_op,
-        max_shape_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        template: Image,
+        shapes: Iterable[PointCloud],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        patch_shape: Sequence[Any] = (17, 17),
+        patch_normalisation: Callable[..., Any] = no_op,
+        max_shape_components: float | Sequence[float | None] | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # Check arguments
         self.patch_shape = checks.check_patch_shape(
             patch_shape, len(checks.check_scales(scales))
@@ -1010,7 +1094,7 @@ class PatchATM(ATM):
         )
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         r"""
         Returns a string containing name of the model.
         :type: `string`
@@ -1018,8 +1102,14 @@ class PatchATM(ATM):
         return "Patch-based Active Template Model"
 
     def _warp_template(
-        self, template, group, reference_shape, scale_index, prefix, verbose
-    ):
+        self,
+        template: Image,
+        group: str | None,
+        reference_shape: PointCloud,
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> list[Any]:
         shape = template.landmarks[group]
         return extract_patches(
             [template],
@@ -1030,10 +1120,12 @@ class PatchATM(ATM):
             verbose=verbose,
         )
 
-    def _instance(self, shape_instance, template, scale_index=-1):
+    def _instance(
+        self, shape_instance: PointCloud, template: Image, scale_index: int = -1
+    ) -> Image | tuple[PointCloud, Image]:
         return shape_instance, template
 
-    def build_fitter_interfaces(self, sampling):
+    def build_fitter_interfaces(self, sampling: Sequence[Any]) -> list[Any]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface.
 
@@ -1064,14 +1156,15 @@ class PatchATM(ATM):
             interfaces.append(interface)
         return interfaces
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _atm_str(self)
 
 
-def _atm_str(atm):
+def _atm_str(atm: ATM) -> str:
     if atm.diagonal is not None:
         diagonal = atm.diagonal
     else:
+        assert atm.reference_shape is not None  # set by training
         y, x = atm.reference_shape.range()
         diagonal = np.sqrt(x**2 + y**2)
 
@@ -1095,10 +1188,11 @@ def _atm_str(atm):
             )
         )
     # Patch based ATM
-    if hasattr(atm, "patch_shape"):
+    patch_shape = getattr(atm, "patch_shape", None)
+    if patch_shape is not None:
         for k in range(len(scales_info)):
-            scales_info[k] += "\n     - Patch shape: {}".format(atm.patch_shape[k])
-    scales_info = "\n".join(scales_info)
+            scales_info[k] += "\n     - Patch shape: {}".format(patch_shape[k])
+    scales_info_text = "\n".join(scales_info)
 
     cls_str = r"""{class_title}
  - Images warped with {transform} transform
@@ -1110,7 +1204,7 @@ def _atm_str(atm):
         transform=name_of_callable(atm.transform),
         diagonal=diagonal,
         scales=atm.scales,
-        scales_info=scales_info,
+        scales_info=scales_info_text,
     )
     return cls_str
 

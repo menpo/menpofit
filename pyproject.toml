@@ -34,7 +34,7 @@ Documentation = "https://menpofit.readthedocs.io/en/stable/"
 override-dependencies = ["menpo>=0.13.0rc1"]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-mock>=3", "ruff"]
+dev = ["pytest>=8", "pytest-mock>=3", "ruff", "mypy", "scipy-stubs", "pandas-stubs"]
 
 [tool.setuptools.packages.find]
 include = ["menpofit*"]
@@ -55,3 +55,36 @@ extend-exclude = ["docs", "menpofit/_version.py"]
 select = ["E9", "F"]
 # the package namespaces re-export names from __init__ files, some via star imports
 ignore = ["F401", "F403", "F405", "F841"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["menpofit"]
+# look inside functions that have no annotations too
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+# the library is fully annotated: a new function without annotations fails the check
+module = ["menpofit", "menpofit.*"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+
+[[tool.mypy.overrides]]
+# tests poke at internals and build their arguments dynamically
+module = ["menpofit.*.test.*", "menpofit.test.*", "menpofit.*.tests.*"]
+check_untyped_defs = false
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+
+[[tool.mypy.overrides]]
+# menpo ships its types from 0.13 (py.typed); until then mypy is pointed at its source
+module = ["menpo", "menpo.*"]
+follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+module = ["dlib", "dlib.*", "pyfftw", "pyfftw.*", "menpo3d.*", "menpowidgets.*", "cyvlfeat.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["menpofit._version"]
+ignore_errors = true

@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, cast, TYPE_CHECKING
+
 import numpy as np
 
 from menpofit.result import ParametricIterativeResult
@@ -6,6 +9,18 @@ from menpofit.aam.algorithm.lk import (
     LucasKanadeBaseInterface,
     LucasKanadePatchBaseInterface,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpo.image.masked import MaskedImage
+    from menpo.model.pca import PCAModel
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.aam.algorithm.lk import Sampling
+    from menpofit.transform import LinearOrthoMDTransform
+    from menpofit.differentiable import ParametricWarp
+    from menpofit.result import ParametricIterativeResult
+    from numpy.typing import NDArray
 
 
 # ----------- INTERFACES -----------
@@ -28,20 +43,25 @@ class ATMLucasKanadeStandardInterface(LucasKanadeBaseInterface):
         defines the sampling mask. If ``None``, then no sub-sampling is applied.
     """
 
-    def __init__(self, transform, template, sampling=None):
+    def __init__(
+        self,
+        transform: ParametricWarp,
+        template: Image | MaskedImage,
+        sampling: Sampling = None,
+    ) -> None:
         super(ATMLucasKanadeStandardInterface, self).__init__(
             transform, template, sampling=sampling
         )
 
-    def algorithm_result(
+    def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters
         self,
-        image,
-        shapes,
-        shape_parameters,
-        initial_shape=None,
-        gt_shape=None,
-        costs=None,
-    ):
+        image: Image,
+        shapes: Sequence[Any],
+        shape_parameters: Sequence[Any],
+        initial_shape: PointCloud | None = None,
+        gt_shape: PointCloud | None = None,
+        costs: Sequence[float] | None = None,
+    ) -> ParametricIterativeResult:
         r"""
         Returns an ATM iterative optimization result object.
 
@@ -85,23 +105,25 @@ class ATMLucasKanadeLinearInterface(ATMLucasKanadeStandardInterface):
     """
 
     @property
-    def shape_model(self):
+    def shape_model(self) -> PCAModel:
         r"""
         Returns the shape model of the ATM.
 
         :type: `menpo.model.PCAModel`
         """
-        return self.transform.model
+        # the linear interface drives a LinearOrthoMDTransform
+        transform = cast("LinearOrthoMDTransform", self.transform)
+        return transform.model
 
-    def algorithm_result(
+    def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters
         self,
-        image,
-        shapes,
-        shape_parameters,
-        initial_shape=None,
-        costs=None,
-        gt_shape=None,
-    ):
+        image: Image,
+        shapes: Sequence[Any],
+        shape_parameters: Sequence[Any],
+        initial_shape: PointCloud | None = None,
+        gt_shape: PointCloud | None = None,
+        costs: Sequence[float] | None = None,
+    ) -> ParametricIterativeResult:
         r"""
         Returns an ATM iterative optimization result object.
 
@@ -131,7 +153,8 @@ class ATMLucasKanadeLinearInterface(ATMLucasKanadeStandardInterface):
         # TODO: Separate result for linear ATM that stores both the sparse
         #       and dense shapes per iteration (@patricksnape will fix this)
         # This means that the linear ATM will only store the sparse shapes
-        shapes = [self.transform.from_vector(p).sparse_target for p in shape_parameters]
+        transform = cast("LinearOrthoMDTransform", self.transform)
+        shapes = [transform.from_vector(p).sparse_target for p in shape_parameters]
         return ParametricIterativeResult(
             shapes=shapes,
             shape_parameters=shape_parameters,
@@ -148,15 +171,15 @@ class ATMLucasKanadePatchInterface(LucasKanadePatchBaseInterface):
     `menpofit.atm.PatchATM`.
     """
 
-    def algorithm_result(
+    def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters
         self,
-        image,
-        shapes,
-        shape_parameters,
-        initial_shape=None,
-        costs=None,
-        gt_shape=None,
-    ):
+        image: Image,
+        shapes: Sequence[Any],
+        shape_parameters: Sequence[Any],
+        initial_shape: PointCloud | None = None,
+        gt_shape: PointCloud | None = None,
+        costs: Sequence[float] | None = None,
+    ) -> ParametricIterativeResult:
         r"""
         Returns an ATM iterative optimization result object.
 
@@ -212,13 +235,15 @@ class LucasKanade(object):
         Value for checking the convergence of the optimization.
     """
 
-    def __init__(self, atm_interface, eps=10**-5):
+    def __init__(
+        self, atm_interface: LucasKanadeBaseInterface, eps: float = 10**-5
+    ) -> None:
         self.eps = eps
         self.interface = atm_interface
         self._precompute()
 
     @property
-    def transform(self):
+    def transform(self) -> ParametricWarp:
         r"""
         Returns the model driven differential transform object of the AAM, e.g.
         :map:`DifferentiablePiecewiseAffine` or
@@ -229,7 +254,7 @@ class LucasKanade(object):
         return self.interface.transform
 
     @property
-    def template(self):
+    def template(self) -> Image | MaskedImage:
         r"""
         Returns the template of the ATM.
 
@@ -237,7 +262,7 @@ class LucasKanade(object):
         """
         return self.interface.template
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # grab number of shape and appearance parameters
         self.n = self.transform.n_parameters
 
@@ -260,15 +285,21 @@ class Compositional(LucasKanade):
     Abstract class for defining Compositional ATM optimization algorithms.
     """
 
+    def _solve(self, map_inference: bool) -> NDArray[Any]:
+        raise NotImplementedError
+
+    def _update_warp(self) -> None:
+        raise NotImplementedError
+
     def run(
         self,
-        image,
-        initial_shape,
-        gt_shape=None,
-        max_iters=20,
-        return_costs=False,
-        map_inference=False,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: float = 20,
+        return_costs: bool = False,
+        map_inference: bool = False,
+    ) -> ParametricIterativeResult:
         r"""
         Execute the optimization algorithm.
 
@@ -303,7 +334,7 @@ class Compositional(LucasKanade):
         """
 
         # define cost closure
-        def cost_closure(x):
+        def cost_closure(x: NDArray[Any]) -> float:
             return x.T.dot(x)
 
         # initialize transform
@@ -326,7 +357,7 @@ class Compositional(LucasKanade):
         self.e_m = i_m - self.t_m
 
         # update costs
-        costs = None
+        costs: list[float] | None = None
         if return_costs:
             costs = [cost_closure(self.e_m)]
 
@@ -349,7 +380,7 @@ class Compositional(LucasKanade):
             self.e_m = i_m - self.t_m
 
             # update costs
-            if return_costs:
+            if costs is not None:
                 costs.append(cost_closure(self.e_m))
 
             # test convergence
@@ -374,7 +405,7 @@ class ForwardCompositional(Compositional):
     Forward Compositional (FC) Gauss-Newton algorithm.
     """
 
-    def _solve(self, map_inference):
+    def _solve(self, map_inference: bool) -> NDArray[Any]:
         # compute warped image gradient
         nabla_i = self.interface.gradient(self.i)
         # compute masked forward Jacobian
@@ -389,11 +420,11 @@ class ForwardCompositional(Compositional):
         else:
             return self.interface.solve_shape_ml(JJ_m, J_m, self.e_m)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on forward composition
         self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Forward Compositional Algorithm"
 
 
@@ -402,7 +433,7 @@ class InverseCompositional(Compositional):
     Inverse Compositional (IC) Gauss-Newton algorithm.
     """
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # call super method
         super(InverseCompositional, self)._precompute()
         # compute appearance model mean gradient
@@ -414,7 +445,7 @@ class InverseCompositional(Compositional):
         # compute masked Jacobian pseudo-inverse
         self.pinv_J_m = np.linalg.solve(self.JJ_m, self.J_m.T)
 
-    def _solve(self, map_inference):
+    def _solve(self, map_inference: bool) -> NDArray[Any]:
         # solve for increments on the shape parameters
         if map_inference:
             return self.interface.solve_shape_map(
@@ -423,9 +454,9 @@ class InverseCompositional(Compositional):
         else:
             return -self.pinv_J_m.dot(self.e_m)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Inverse Compositional Algorithm"

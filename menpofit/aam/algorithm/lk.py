@@ -1,13 +1,42 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, cast, TYPE_CHECKING
+
 import numpy as np
 
-from menpo.image import Image
+from menpo.image import Image, MaskedImage
 from menpo.feature import gradient as fast_gradient, no_op
 
 from ..result import AAMAlgorithmResult
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from menpo.model.pca import PCAModel
+    from menpo.shape.pointcloud import PointCloud
+    from menpo.transform.base import Transform
+    from menpofit.differentiable import ParametricWarp
+    from menpofit.modelinstance import OrthoPDM
+    from menpofit.transform.modeldriven import (
+        LinearOrthoMDTransform,
+        OrthoMDTransform,
+    )
+    from numpy.typing import NDArray
 
-def _solve_all_map(H, J, e, Ja_prior, c, Js_prior, p, m, n):
+    # a sampling mask: the sub-sampling step, an explicit mask, or no sub-sampling
+    Sampling = np.int64 | NDArray[Any] | None
+
+
+def _solve_all_map(
+    H: NDArray[Any],
+    J: NDArray[Any],
+    e: NDArray[Any],
+    Ja_prior: NDArray[Any],
+    c: NDArray[Any],
+    Js_prior: NDArray[Any],
+    p: NDArray[Any],
+    m: int,
+    n: int,
+) -> tuple[NDArray[Any], NDArray[Any]]:
     if n is not H.shape[0] - m:
         # Bidirectional Compositional case
         Js_prior = np.hstack((Js_prior, Js_prior))
@@ -20,7 +49,9 @@ def _solve_all_map(H, J, e, Ja_prior, c, Js_prior, p, m, n):
     return dq[:m], dq[m:]
 
 
-def _solve_all_ml(H, J, e, m):
+def _solve_all_ml(
+    H: NDArray[Any], J: NDArray[Any], e: NDArray[Any], m: int
+) -> tuple[NDArray[Any], NDArray[Any]]:
     # compute ML solution
     dq = -np.linalg.solve(H, J.T.dot(e))
     return dq[:m], dq[m:]
@@ -45,24 +76,41 @@ class LucasKanadeBaseInterface(object):
         defines the sampling mask. If ``None``, then no sub-sampling is applied.
     """
 
-    def __init__(self, transform, template, sampling=None):
+    # set by the subclasses that fit an appearance model
+    appearance_model: PCAModel
+
+    def __init__(
+        self,
+        transform: ParametricWarp,
+        template: Image | MaskedImage,
+        sampling: Sampling = None,
+    ) -> None:
         self.transform = transform
         self.template = template
         self._build_sampling_mask(sampling)
 
-    def _build_sampling_mask(self, sampling):
-        n_true_pixels = self.template.n_true_pixels()
+    @property
+    def _masked_template(self) -> MaskedImage:
+        # the holistic interfaces warp into the template's mask
+        assert isinstance(self.template, MaskedImage)
+        return self.template
+
+    def _build_sampling_mask(self, sampling: Sampling) -> None:
+        n_true_pixels = self._masked_template.n_true_pixels()
         n_channels = self.template.n_channels
         n_parameters = self.transform.n_parameters
 
         sampling_mask = np.zeros(n_true_pixels, dtype=bool)
 
+        sampled: range | NDArray[Any]
         if sampling is None:
-            sampling = range(0, n_true_pixels, 1)
+            sampled = range(0, n_true_pixels, 1)
         elif isinstance(sampling, (int, np.integer)):
-            sampling = range(0, n_true_pixels, sampling)
+            sampled = range(0, n_true_pixels, int(sampling))
+        else:
+            sampled = sampling
 
-        sampling_mask[sampling] = 1
+        sampling_mask[sampled] = 1
 
         self.i_mask = np.nonzero(
             np.tile(sampling_mask[None, ...], (n_channels, 1)).flatten()
@@ -78,16 +126,18 @@ class LucasKanadeBaseInterface(object):
         )
 
     @property
-    def shape_model(self):
+    def shape_model(self) -> PCAModel:
         r"""
         Returns the shape model that exists within the model driven transform.
 
         :type: `menpo.model.PCAModel`
         """
-        return self.transform.pdm.model
+        # the holistic interface drives an OrthoMDTransform (it wraps a PDM)
+        transform = cast("OrthoMDTransform", self.transform)
+        return transform.pdm.model
 
     @property
-    def n(self):
+    def n(self) -> int:
         r"""
         Returns the number of components of the model driven transform.
 
@@ -96,15 +146,15 @@ class LucasKanadeBaseInterface(object):
         return self.transform.n_parameters
 
     @property
-    def true_indices(self):
+    def true_indices(self) -> NDArray[Any]:
         r"""
         Returns the number pixels within the template's mask.
 
         :type: `int`
         """
-        return self.template.mask.true_indices()
+        return self._masked_template.mask.true_indices()
 
-    def warp_jacobian(self):
+    def warp_jacobian(self) -> NDArray[Any]:
         r"""
         Computes the ward jacobian.
 
@@ -113,7 +163,7 @@ class LucasKanadeBaseInterface(object):
         dW_dp = np.rollaxis(self.transform.d_dp(self.true_indices), -1)
         return dW_dp[self.dW_dp_mask].reshape((dW_dp.shape[0], -1, dW_dp.shape[2]))
 
-    def warp(self, image):
+    def warp(self, image: Image) -> Image:
         r"""
         Warps an image into the template's mask.
 
@@ -127,11 +177,14 @@ class LucasKanadeBaseInterface(object):
         warped_image : `menpo.image.Image` or subclass
             The warped image.
         """
+        # the transform is a model-driven warp (a `Transform` at runtime)
         return image.warp_to_mask(
-            self.template.mask, self.transform, warp_landmarks=False
+            self._masked_template.mask,
+            cast("Transform", self.transform),
+            warp_landmarks=False,
         )
 
-    def warped_images(self, image, shapes):
+    def warped_images(self, image: Image, shapes: list[PointCloud]) -> list[Image]:
         r"""
         Given an input test image and a list of shapes, it warps the image
         into the shapes. This is useful for generating the warped images of a
@@ -156,7 +209,7 @@ class LucasKanadeBaseInterface(object):
             warped_images.append(self.warp(image))
         return warped_images
 
-    def gradient(self, image):
+    def gradient(self, image: Image) -> NDArray[Any]:
         r"""
         Computes the gradient of an image and vectorizes it.
 
@@ -171,10 +224,13 @@ class LucasKanadeBaseInterface(object):
             The vectorized gradients of the image.
         """
         nabla = fast_gradient(image)
+        assert isinstance(nabla, MaskedImage)  # the gradient of a masked image
         nabla = nabla.set_boundary_pixels()
         return nabla.as_vector().reshape((2, image.n_channels, -1))
 
-    def steepest_descent_images(self, nabla, dW_dp):
+    def steepest_descent_images(
+        self, nabla: NDArray[Any], dW_dp: NDArray[Any]
+    ) -> NDArray[Any]:
         r"""
         Computes the steepest descent images, i.e. the product of the gradient
         and the warp jacobian.
@@ -198,8 +254,8 @@ class LucasKanadeBaseInterface(object):
         # nabla: n_dims x n_channels x n_pixels
         # warp_jacobian: n_dims x            x n_pixels x n_params
         # sdi:            n_channels x n_pixels x n_params
-        sdi = 0
         a = nabla[..., None] * dW_dp[:, None, ...]
+        sdi = np.zeros_like(a[0])
         for d in a:
             sdi += d
         # reshape steepest descent images
@@ -207,7 +263,14 @@ class LucasKanadeBaseInterface(object):
         return sdi.reshape((-1, sdi.shape[2]))
 
     @classmethod
-    def solve_shape_map(cls, H, J, e, J_prior, p):
+    def solve_shape_map(
+        cls,
+        H: NDArray[Any],
+        J: NDArray[Any],
+        e: NDArray[Any],
+        J_prior: NDArray[Any],
+        p: NDArray[Any],
+    ) -> NDArray[Any]:
         r"""
         Computes and returns the MAP solution.
 
@@ -239,7 +302,9 @@ class LucasKanadeBaseInterface(object):
         return -np.linalg.solve(H, Je)
 
     @classmethod
-    def solve_shape_ml(cls, H, J, e):
+    def solve_shape_ml(
+        cls, H: NDArray[Any], J: NDArray[Any], e: NDArray[Any]
+    ) -> NDArray[Any]:
         r"""
         Computes and returns the ML solution.
 
@@ -260,16 +325,88 @@ class LucasKanadeBaseInterface(object):
         # compute and return ML solution
         return -np.linalg.solve(H, J.T.dot(e))
 
+    @property
+    def m(self) -> int:
+        r"""
+        Returns the number of active components of the appearance model.
+
+        :type: `int`
+        """
+        return self.appearance_model.n_components
+
+    def solve_all_map(
+        self,
+        H: NDArray[Any],
+        J: NDArray[Any],
+        e: NDArray[Any],
+        Ja_prior: NDArray[Any],
+        c: NDArray[Any],
+        Js_prior: NDArray[Any],
+        p: NDArray[Any],
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
+        r"""
+        Computes and returns the MAP solution.
+
+        Parameters
+        ----------
+        H : ``(n_params, n_params)`` `ndarray`
+            The Hessian matrix.
+        J : ``(n_channels * n_pixels, n_params)`` `ndarray`
+            The jacobian matrix (i.e. steepest descent images).
+        e : ``(n_channels * n_pixels, )`` `ndarray`
+            The residual (i.e. error image).
+        Ja_prior : ``(n_app_params, n_app_params)`` `ndarray`
+            The prior on the appearance model.
+        c : ``(n_app_params, )`` `ndarray`
+            The current estimation of the appearance parameters.
+        Js_prior : ``(n_sha_params, n_sha_params)`` `ndarray`
+            The prior on the shape model.
+        p : ``(n_sha_params, )`` `ndarray`
+            The current estimation of the shape parameters.
+
+        Returns
+        -------
+        sha_params : ``(n_sha_params, )`` `ndarray`
+            The MAP solution for the shape parameters.
+        app_params : ``(n_app_params, )`` `ndarray`
+            The MAP solution for the appearance parameters.
+        """
+        return _solve_all_map(H, J, e, Ja_prior, c, Js_prior, p, self.m, self.n)
+
+    def solve_all_ml(
+        self, H: NDArray[Any], J: NDArray[Any], e: NDArray[Any]
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
+        r"""
+        Computes and returns the ML solution.
+
+        Parameters
+        ----------
+        H : ``(n_params, n_params)`` `ndarray`
+            The Hessian matrix.
+        J : ``(n_channels * n_pixels, n_params)`` `ndarray`
+            The jacobian matrix (i.e. steepest descent images).
+        e : ``(n_channels * n_pixels, )`` `ndarray`
+            The residual (i.e. error image).
+
+        Returns
+        -------
+        sha_params : ``(n_sha_params, )`` `ndarray`
+            The MAP solution for the shape parameters.
+        app_params : ``(n_app_params, )`` `ndarray`
+            The MAP solution for the appearance parameters.
+        """
+        return _solve_all_ml(H, J, e, self.m)
+
     def algorithm_result(
         self,
-        image,
-        shapes,
-        shape_parameters,
-        appearance_parameters=None,
-        initial_shape=None,
-        gt_shape=None,
-        costs=None,
-    ):
+        image: Image,
+        shapes: list[PointCloud],
+        shape_parameters: list[NDArray[Any]],
+        appearance_parameters: list[NDArray[Any]] | None = None,
+        initial_shape: PointCloud | None = None,
+        gt_shape: PointCloud | None = None,
+        costs: list[float] | None = None,
+    ) -> AAMAlgorithmResult:
         r"""
         Returns an AAM iterative optimization result object.
 
@@ -332,72 +469,17 @@ class LucasKanadeStandardInterface(LucasKanadeBaseInterface):
         defines the sampling mask. If ``None``, then no sub-sampling is applied.
     """
 
-    def __init__(self, appearance_model, transform, template, sampling=None):
+    def __init__(
+        self,
+        appearance_model: PCAModel,
+        transform: ParametricWarp,
+        template: MaskedImage,
+        sampling: Sampling = None,
+    ) -> None:
         super(LucasKanadeStandardInterface, self).__init__(
             transform, template, sampling=sampling
         )
         self.appearance_model = appearance_model
-
-    @property
-    def m(self):
-        r"""
-        Returns the number of active components of the appearance model.
-
-        :type: `int`
-        """
-        return self.appearance_model.n_components
-
-    def solve_all_map(self, H, J, e, Ja_prior, c, Js_prior, p):
-        r"""
-        Computes and returns the MAP solution.
-
-        Parameters
-        ----------
-        H : ``(n_params, n_params)`` `ndarray`
-            The Hessian matrix.
-        J : ``(n_channels * n_pixels, n_params)`` `ndarray`
-            The jacobian matrix (i.e. steepest descent images).
-        e : ``(n_channels * n_pixels, )`` `ndarray`
-            The residual (i.e. error image).
-        Ja_prior : ``(n_app_params, n_app_params)`` `ndarray`
-            The prior on the appearance model.
-        c : ``(n_app_params, )`` `ndarray`
-            The current estimation of the appearance parameters.
-        Js_prior : ``(n_sha_params, n_sha_params)`` `ndarray`
-            The prior on the shape model.
-        p : ``(n_sha_params, )`` `ndarray`
-            The current estimation of the shape parameters.
-
-        Returns
-        -------
-        sha_params : ``(n_sha_params, )`` `ndarray`
-            The MAP solution for the shape parameters.
-        app_params : ``(n_app_params, )`` `ndarray`
-            The MAP solution for the appearance parameters.
-        """
-        return _solve_all_map(H, J, e, Ja_prior, c, Js_prior, p, self.m, self.n)
-
-    def solve_all_ml(self, H, J, e):
-        r"""
-        Computes and returns the ML solution.
-
-        Parameters
-        ----------
-        H : ``(n_params, n_params)`` `ndarray`
-            The Hessian matrix.
-        J : ``(n_channels * n_pixels, n_params)`` `ndarray`
-            The jacobian matrix (i.e. steepest descent images).
-        e : ``(n_channels * n_pixels, )`` `ndarray`
-            The residual (i.e. error image).
-
-        Returns
-        -------
-        sha_params : ``(n_sha_params, )`` `ndarray`
-            The MAP solution for the shape parameters.
-        app_params : ``(n_app_params, )`` `ndarray`
-            The MAP solution for the appearance parameters.
-        """
-        return _solve_all_ml(H, J, e, self.m)
 
 
 class LucasKanadeLinearInterface(LucasKanadeStandardInterface):
@@ -407,24 +489,26 @@ class LucasKanadeLinearInterface(LucasKanadeStandardInterface):
     """
 
     @property
-    def shape_model(self):
+    def shape_model(self) -> PCAModel:
         r"""
         Returns the shape model of the AAM.
 
         :type: `menpo.model.PCAModel`
         """
-        return self.transform.model
+        # the linear interface drives a LinearOrthoMDTransform
+        transform = cast("LinearOrthoMDTransform", self.transform)
+        return transform.model
 
     def algorithm_result(
         self,
-        image,
-        shapes,
-        shape_parameters,
-        appearance_parameters=None,
-        initial_shape=None,
-        gt_shape=None,
-        costs=None,
-    ):
+        image: Image,
+        shapes: list[PointCloud],
+        shape_parameters: list[NDArray[Any]],
+        appearance_parameters: list[NDArray[Any]] | None = None,
+        initial_shape: PointCloud | None = None,
+        gt_shape: PointCloud | None = None,
+        costs: list[float] | None = None,
+    ) -> AAMAlgorithmResult:
         r"""
         Returns an AAM iterative optimization result object.
 
@@ -458,7 +542,8 @@ class LucasKanadeLinearInterface(LucasKanadeStandardInterface):
         # TODO: Separate result for linear AAMs that stores both the sparse
         #       and dense shapes per iteration (@patricksnape will fix this)
         # This means that the linear AAM will only store the sparse shapes
-        shapes = [self.transform.from_vector(p).sparse_target for p in shape_parameters]
+        transform = cast("LinearOrthoMDTransform", self.transform)
+        shapes = [transform.from_vector(p).sparse_target for p in shape_parameters]
         return AAMAlgorithmResult(
             shapes=shapes,
             shape_parameters=shape_parameters,
@@ -494,12 +579,12 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
 
     def __init__(
         self,
-        transform,
-        template,
-        sampling=None,
-        patch_shape=(17, 17),
-        patch_normalisation=no_op,
-    ):
+        transform: OrthoPDM,
+        template: Image,
+        sampling: Sampling = None,
+        patch_shape: tuple[int, int] = (17, 17),
+        patch_normalisation: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+    ) -> None:
         self.patch_shape = patch_shape
         self.patch_normalisation = patch_normalisation
 
@@ -507,12 +592,19 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
             transform, template, sampling=sampling
         )
 
-    def _build_sampling_mask(self, sampling):
+    def _build_sampling_mask(self, sampling: Sampling) -> None:
+        # the patch sampling is always a boolean patch-shaped mask
+        patch_sampling: NDArray[Any]
         if sampling is None:
-            sampling = np.ones(self.patch_shape, dtype=bool)
+            patch_sampling = np.ones(self.patch_shape, dtype=bool)
+        else:
+            assert isinstance(sampling, np.ndarray)
+            patch_sampling = sampling
 
         image_shape = self.template.pixels.shape
-        image_mask = np.tile(sampling[None, None, None, ...], image_shape[:3] + (1, 1))
+        image_mask = np.tile(
+            patch_sampling[None, None, None, ...], image_shape[:3] + (1, 1)
+        )
         self.i_mask = np.nonzero(image_mask.flatten())[0]
         self.gradient_mask = np.nonzero(
             np.tile(image_mask[None, ...], (2, 1, 1, 1, 1, 1))
@@ -522,15 +614,16 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
         )
 
     @property
-    def shape_model(self):
+    def shape_model(self) -> PCAModel:
         r"""
         Returns the shape model that exists within the model driven transform.
 
         :type: `menpo.model.PCAModel`
         """
-        return self.transform.model
+        # the patch interface drives an OrthoPDM
+        return cast("OrthoPDM", self.transform).model
 
-    def warp_jacobian(self):
+    def warp_jacobian(self) -> NDArray[Any]:
         r"""
         Computes the ward jacobian.
 
@@ -538,7 +631,7 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
         """
         return np.rollaxis(self.transform.d_dp(None), -1)
 
-    def warp(self, image):
+    def warp(self, image: Image) -> Image:
         r"""
         Extracts the patches from the given image. This is basically
         equivalent to warping an image within a Holistic AAM.
@@ -556,10 +649,13 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
         parts = image.extract_patches(
             self.transform.target, patch_shape=self.patch_shape, as_single_array=True
         )
+        assert isinstance(parts, np.ndarray)  # as_single_array=True
         parts = self.patch_normalisation(parts)
         return Image(parts, copy=False)
 
-    def warped_images(self, image, shapes):
+    def warped_images(  # type: ignore[override]  # patches are returned as arrays
+        self, image: Image, shapes: list[PointCloud]
+    ) -> list[NDArray[Any]]:
         r"""
         Given an input test image and a list of shapes, it warps the image
         into the shapes. This is useful for generating the warped images of a
@@ -578,13 +674,13 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
         warped_images : `list` of `ndarray`
             The warped images.
         """
-        warped_images = []
+        warped_images: list[NDArray[Any]] = []
         for s in shapes:
             self.transform.set_target(s)
             warped_images.append(self.warp(image).pixels)
         return warped_images
 
-    def gradient(self, image):
+    def gradient(self, image: Image) -> NDArray[Any]:
         r"""
         Computes the gradient of a patch-based image and vectorizes it.
 
@@ -600,11 +696,14 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
         """
         pixels = image.pixels
         nabla = fast_gradient(pixels.reshape((-1,) + self.patch_shape))
+        assert isinstance(nabla, np.ndarray)  # an array in gives an array out
         # remove 1st dimension gradient which corresponds to the gradient
         # between parts
         return nabla.reshape((2,) + pixels.shape)
 
-    def steepest_descent_images(self, nabla, dw_dp):
+    def steepest_descent_images(
+        self, nabla: NDArray[Any], dw_dp: NDArray[Any]
+    ) -> NDArray[Any]:
         r"""
         Computes the steepest descent images, i.e. the product of the gradient
         and the warp jacobian.
@@ -628,8 +727,8 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
         # nabla: dims x parts x off x ch x (h x w)
         # ds_dp:    dims x parts x                             x params
         # sdi:             parts x off x ch x (h x w) x params
-        sdi = 0
         a = nabla[..., None] * dw_dp[..., None, None, None, :]
+        sdi = np.zeros_like(a[0])
         for d in a:
             sdi += d
 
@@ -665,13 +764,13 @@ class LucasKanadePatchInterface(LucasKanadePatchBaseInterface):
 
     def __init__(
         self,
-        appearance_model,
-        transform,
-        template,
-        sampling=None,
-        patch_shape=(17, 17),
-        patch_normalisation=no_op,
-    ):
+        appearance_model: PCAModel,
+        transform: OrthoPDM,
+        template: Image,
+        sampling: Sampling = None,
+        patch_shape: tuple[int, int] = (17, 17),
+        patch_normalisation: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+    ) -> None:
         self.appearance_model = appearance_model
         super(LucasKanadePatchInterface, self).__init__(
             transform,
@@ -680,67 +779,6 @@ class LucasKanadePatchInterface(LucasKanadePatchBaseInterface):
             patch_normalisation=patch_normalisation,
             sampling=sampling,
         )
-
-    @property
-    def m(self):
-        r"""
-        Returns the number of active components of the appearance model.
-
-        :type: `int`
-        """
-        return self.appearance_model.n_components
-
-    def solve_all_map(self, H, J, e, Ja_prior, c, Js_prior, p):
-        r"""
-        Computes and returns the MAP solution.
-
-        Parameters
-        ----------
-        H : ``(n_params, n_params)`` `ndarray`
-            The Hessian matrix.
-        J : ``(n_channels * n_pixels, n_params)`` `ndarray`
-            The jacobian matrix (i.e. steepest descent images).
-        e : ``(n_channels * n_pixels, )`` `ndarray`
-            The residual (i.e. error image).
-        Ja_prior : ``(n_app_params, n_app_params)`` `ndarray`
-            The prior on the appearance model.
-        c : ``(n_app_params, )`` `ndarray`
-            The current estimation of the appearance parameters.
-        Js_prior : ``(n_sha_params, n_sha_params)`` `ndarray`
-            The prior on the shape model.
-        p : ``(n_sha_params, )`` `ndarray`
-            The current estimation of the shape parameters.
-
-        Returns
-        -------
-        sha_params : ``(n_sha_params, )`` `ndarray`
-            The MAP solution for the shape parameters.
-        app_params : ``(n_app_params, )`` `ndarray`
-            The MAP solution for the appearance parameters.
-        """
-        return _solve_all_map(H, J, e, Ja_prior, c, Js_prior, p, self.m, self.n)
-
-    def solve_all_ml(self, H, J, e):
-        r"""
-        Computes and returns the ML solution.
-
-        Parameters
-        ----------
-        H : ``(n_params, n_params)`` `ndarray`
-            The Hessian matrix.
-        J : ``(n_channels * n_pixels, n_params)`` `ndarray`
-            The jacobian matrix (i.e. steepest descent images).
-        e : ``(n_channels * n_pixels, )`` `ndarray`
-            The residual (i.e. error image).
-
-        Returns
-        -------
-        sha_params : ``(n_sha_params, )`` `ndarray`
-            The MAP solution for the shape parameters.
-        app_params : ``(n_app_params, )`` `ndarray`
-            The MAP solution for the appearance parameters.
-        """
-        return _solve_all_ml(H, J, e, self.m)
 
 
 # ----------- ALGORITHMS -----------
@@ -762,13 +800,15 @@ class LucasKanade(object):
         Value for checking the convergence of the optimization.
     """
 
-    def __init__(self, aam_interface, eps=10**-5):
+    def __init__(
+        self, aam_interface: LucasKanadeBaseInterface, eps: float = 10**-5
+    ) -> None:
         self.eps = eps
         self.interface = aam_interface
         self._precompute()
 
     @property
-    def appearance_model(self):
+    def appearance_model(self) -> PCAModel:
         r"""
         Returns the appearance model of the AAM.
 
@@ -777,7 +817,7 @@ class LucasKanade(object):
         return self.interface.appearance_model
 
     @property
-    def transform(self):
+    def transform(self) -> ParametricWarp:
         r"""
         Returns the model driven differential transform object of the AAM, e.g.
         :map:`DifferentiablePiecewiseAffine` or
@@ -788,7 +828,7 @@ class LucasKanade(object):
         return self.interface.transform
 
     @property
-    def template(self):
+    def template(self) -> Image:
         r"""
         Returns the template of the AAM (usually the mean of the appearance
         model).
@@ -797,7 +837,7 @@ class LucasKanade(object):
         """
         return self.interface.template
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # grab number of shape and appearance parameters
         self.n = self.transform.n_parameters
         self.m = self.appearance_model.n_components
@@ -810,7 +850,9 @@ class LucasKanade(object):
         self.pinv_A_m = np.linalg.pinv(self.A_m)
 
         # grab appearance model mean
-        self.a_bar = self.appearance_model.mean()
+        a_bar = self.appearance_model.mean()
+        assert isinstance(a_bar, Image)
+        self.a_bar = a_bar
         # vectorize it and mask it
         self.a_bar_m = self.a_bar.as_vector()[self.interface.i_mask]
 
@@ -827,13 +869,24 @@ class LucasKanade(object):
         S = self.appearance_model.eigenvalues
         self.s2_inv_S = s2 / S
 
+    def _appearance_instance(self, weights: NDArray[Any]) -> Image:
+        instance = self.appearance_model.instance(weights)
+        assert isinstance(instance, Image)
+        return instance
+
+    def _update_warp(self) -> None:
+        raise NotImplementedError
+
 
 class ProjectOut(LucasKanade):
     r"""
     Abstract class for defining Project-out AAM optimization algorithms.
     """
 
-    def project_out(self, J):
+    def _solve(self, map_inference: bool) -> NDArray[Any]:
+        raise NotImplementedError
+
+    def project_out(self, J: NDArray[Any]) -> NDArray[Any]:
         r"""
         Projects-out the appearance subspace from a given vector or matrix.
 
@@ -844,13 +897,13 @@ class ProjectOut(LucasKanade):
 
     def run(
         self,
-        image,
-        initial_shape,
-        gt_shape=None,
-        max_iters=20,
-        return_costs=False,
-        map_inference=False,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+        map_inference: bool = False,
+    ) -> AAMAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -885,7 +938,9 @@ class ProjectOut(LucasKanade):
         """
 
         # define cost function
-        def cost_closure(x, f):
+        def cost_closure(
+            x: NDArray[Any], f: Callable[[NDArray[Any]], NDArray[Any]]
+        ) -> float:
             return x.T.dot(f(x))
 
         # initialize transform
@@ -908,7 +963,7 @@ class ProjectOut(LucasKanade):
         self.e_m = i_m - self.a_bar_m
 
         # update costs
-        costs = None
+        costs: list[float] | None = None
         if return_costs:
             costs = [cost_closure(self.e_m, self.project_out)]
 
@@ -931,7 +986,7 @@ class ProjectOut(LucasKanade):
             self.e_m = i_m - self.a_bar_m
 
             # update costs
-            if return_costs:
+            if costs is not None:
                 costs.append(cost_closure(self.e_m, self.project_out))
 
             # test convergence
@@ -956,7 +1011,7 @@ class ProjectOutForwardCompositional(ProjectOut):
     Project-out Forward Compositional (POFC) Gauss-Newton algorithm.
     """
 
-    def _solve(self, map_inference):
+    def _solve(self, map_inference: bool) -> NDArray[Any]:
         # compute warped image gradient
         nabla_i = self.interface.gradient(self.i)
         # compute masked forward Jacobian
@@ -973,11 +1028,11 @@ class ProjectOutForwardCompositional(ProjectOut):
         else:
             return self.interface.solve_shape_ml(JQJ_m, QJ_m, self.e_m)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on forward composition
         self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Project-Out Forward Compositional Algorithm"
 
 
@@ -986,7 +1041,7 @@ class ProjectOutInverseCompositional(ProjectOut):
     Project-out Inverse Compositional (POIC) Gauss-Newton algorithm.
     """
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # call super method
         super(ProjectOutInverseCompositional, self)._precompute()
         # compute appearance model mean gradient
@@ -1000,7 +1055,7 @@ class ProjectOutInverseCompositional(ProjectOut):
         # compute masked Jacobian pseudo-inverse
         self.pinv_QJ_m = np.linalg.solve(self.JQJ_m, self.QJ_m.T)
 
-    def _solve(self, map_inference):
+    def _solve(self, map_inference: bool) -> NDArray[Any]:
         # solve for increments on the shape parameters
         if map_inference:
             return self.interface.solve_shape_map(
@@ -1013,11 +1068,11 @@ class ProjectOutInverseCompositional(ProjectOut):
         else:
             return -self.pinv_QJ_m.dot(self.e_m)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Project-Out Inverse Compositional Algorithm"
 
 
@@ -1026,15 +1081,18 @@ class Simultaneous(LucasKanade):
     Abstract class for defining Simultaneous AAM optimization algorithms.
     """
 
+    def _compute_jacobian(self) -> NDArray[Any]:
+        raise NotImplementedError
+
     def run(
         self,
-        image,
-        initial_shape,
-        gt_shape=None,
-        max_iters=20,
-        return_costs=False,
-        map_inference=False,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+        map_inference: bool = False,
+    ) -> AAMAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -1069,7 +1127,7 @@ class Simultaneous(LucasKanade):
         """
 
         # define cost closure
-        def cost_closure(x):
+        def cost_closure(x: NDArray[Any]) -> float:
             return x.T.dot(x)
 
         # initialize transform
@@ -1091,7 +1149,7 @@ class Simultaneous(LucasKanade):
         # initialize appearance parameters by projecting masked image
         # onto masked appearance model
         self.c = self.pinv_A_m.dot(i_m - self.a_bar_m)
-        self.a = self.appearance_model.instance(self.c)
+        self.a = self._appearance_instance(self.c)
         a_m = self.a.as_vector()[self.interface.i_mask]
         c_list = [self.c]
 
@@ -1099,7 +1157,7 @@ class Simultaneous(LucasKanade):
         self.e_m = i_m - a_m
 
         # update costs
-        costs = None
+        costs: list[float] | None = None
         if return_costs:
             costs = [cost_closure(self.e_m)]
 
@@ -1110,7 +1168,7 @@ class Simultaneous(LucasKanade):
 
             # update appearance parameters
             self.c = self.c + dc
-            self.a = self.appearance_model.instance(self.c)
+            self.a = self._appearance_instance(self.c)
             a_m = self.a.as_vector()[self.interface.i_mask]
             c_list.append(self.c)
 
@@ -1129,7 +1187,7 @@ class Simultaneous(LucasKanade):
             self.e_m = i_m - a_m
 
             # update costs
-            if return_costs:
+            if costs is not None:
                 costs.append(cost_closure(self.e_m))
 
             # test convergence
@@ -1149,7 +1207,7 @@ class Simultaneous(LucasKanade):
             gt_shape=gt_shape,
         )
 
-    def _solve(self, map_inference):
+    def _solve(self, map_inference: bool) -> tuple[NDArray[Any], NDArray[Any]]:
         # compute masked Jacobian
         J_m = self._compute_jacobian()
         # assemble masked simultaneous Jacobian
@@ -1177,17 +1235,17 @@ class SimultaneousForwardCompositional(Simultaneous):
     Simultaneous Forward Compositional (SFC) Gauss-Newton algorithm.
     """
 
-    def _compute_jacobian(self):
+    def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped image gradient
         nabla_i = self.interface.gradient(self.i)
         # return forward Jacobian
         return self.interface.steepest_descent_images(nabla_i, self.dW_dp)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on forward composition
         self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Simultaneous Forward Compositional Algorithm"
 
 
@@ -1196,17 +1254,17 @@ class SimultaneousInverseCompositional(Simultaneous):
     Simultaneous Inverse Compositional (SIC) Gauss-Newton algorithm.
     """
 
-    def _compute_jacobian(self):
+    def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped appearance model gradient
         nabla_a = self.interface.gradient(self.a)
         # return inverse Jacobian
         return self.interface.steepest_descent_images(-nabla_a, self.dW_dp)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Project-Out Inverse Compositional Algorithm"
 
 
@@ -1215,7 +1273,10 @@ class Alternating(LucasKanade):
     Abstract class for defining Alternating AAM optimization algorithms.
     """
 
-    def _precompute(self, **kwargs):
+    def _compute_jacobian(self) -> NDArray[Any]:
+        raise NotImplementedError
+
+    def _precompute(self, **kwargs: Any) -> None:
         # call super method
         super(Alternating, self)._precompute()
         # compute MAP appearance Hessian
@@ -1223,13 +1284,13 @@ class Alternating(LucasKanade):
 
     def run(
         self,
-        image,
-        initial_shape,
-        gt_shape=None,
-        max_iters=20,
-        return_costs=False,
-        map_inference=False,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+        map_inference: bool = False,
+    ) -> AAMAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -1264,7 +1325,7 @@ class Alternating(LucasKanade):
         """
 
         # define cost closure
-        def cost_closure(x):
+        def cost_closure(x: NDArray[Any]) -> float:
             return x.T.dot(x)
 
         # initialize transform
@@ -1286,7 +1347,7 @@ class Alternating(LucasKanade):
         # initialize appearance parameters by projecting masked image
         # onto masked appearance model
         c = self.pinv_A_m.dot(i_m - self.a_bar_m)
-        self.a = self.appearance_model.instance(c)
+        self.a = self._appearance_instance(c)
         a_m = self.a.as_vector()[self.interface.i_mask]
         c_list = [c]
         Jdp = 0
@@ -1295,7 +1356,7 @@ class Alternating(LucasKanade):
         e_m = i_m - a_m
 
         # update costs
-        costs = None
+        costs: list[float] | None = None
         if return_costs:
             costs = [cost_closure(e_m)]
 
@@ -1327,7 +1388,7 @@ class Alternating(LucasKanade):
 
             # update appearance parameters
             c = c + dc
-            self.a = self.appearance_model.instance(c)
+            self.a = self._appearance_instance(c)
             a_m = self.a.as_vector()[self.interface.i_mask]
             c_list.append(c)
 
@@ -1349,7 +1410,7 @@ class Alternating(LucasKanade):
             e_m = i_m - a_m
 
             # update costs
-            if return_costs:
+            if costs is not None:
                 costs.append(cost_closure(e_m))
 
             # test convergence
@@ -1375,17 +1436,17 @@ class AlternatingForwardCompositional(Alternating):
     Alternating Forward Compositional (AFC) Gauss-Newton algorithm.
     """
 
-    def _compute_jacobian(self):
+    def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped image gradient
         nabla_i = self.interface.gradient(self.i)
         # return forward Jacobian
         return self.interface.steepest_descent_images(nabla_i, self.dW_dp)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on forward composition
         self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Alternating Forward Compositional Algorithm"
 
 
@@ -1394,17 +1455,17 @@ class AlternatingInverseCompositional(Alternating):
     Alternating Inverse Compositional (AIC) Gauss-Newton algorithm.
     """
 
-    def _compute_jacobian(self):
+    def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped appearance model gradient
         nabla_a = self.interface.gradient(self.a)
         # return inverse Jacobian
         return self.interface.steepest_descent_images(-nabla_a, self.dW_dp)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Alternating Inverse Compositional Algorithm"
 
 
@@ -1416,13 +1477,13 @@ class ModifiedAlternating(Alternating):
 
     def run(
         self,
-        image,
-        initial_shape,
-        gt_shape=None,
-        max_iters=20,
-        return_costs=False,
-        map_inference=False,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+        map_inference: bool = False,
+    ) -> AAMAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -1457,7 +1518,7 @@ class ModifiedAlternating(Alternating):
         """
 
         # define cost closure
-        def cost_closure(x):
+        def cost_closure(x: NDArray[Any]) -> float:
             return x.T.dot(x)
 
         # initialize transform
@@ -1481,7 +1542,7 @@ class ModifiedAlternating(Alternating):
         # initialize appearance parameters by projecting masked image
         # onto masked appearance model
         c = self.pinv_A_m.dot(i_m - a_m)
-        self.a = self.appearance_model.instance(c)
+        self.a = self._appearance_instance(c)
         a_m = self.a.as_vector()[self.interface.i_mask]
         c_list.append(c)
 
@@ -1489,7 +1550,7 @@ class ModifiedAlternating(Alternating):
         e_m = i_m - a_m
 
         # update costs
-        costs = None
+        costs: list[float] | None = None
         if return_costs:
             costs = [cost_closure(e_m)]
 
@@ -1519,7 +1580,7 @@ class ModifiedAlternating(Alternating):
 
             # update appearance parameters
             c = self.pinv_A_m.dot(i_m - self.a_bar_m)
-            self.a = self.appearance_model.instance(c)
+            self.a = self._appearance_instance(c)
             a_m = self.a.as_vector()[self.interface.i_mask]
             c_list.append(c)
 
@@ -1527,7 +1588,7 @@ class ModifiedAlternating(Alternating):
             e_m = i_m - a_m
 
             # update costs
-            if return_costs:
+            if costs is not None:
                 costs.append(cost_closure(e_m))
 
             # test convergence
@@ -1553,17 +1614,17 @@ class ModifiedAlternatingForwardCompositional(ModifiedAlternating):
     Modified Alternating Forward Compositional (MAFC) Gauss-Newton algorithm
     """
 
-    def _compute_jacobian(self):
+    def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped image gradient
         nabla_i = self.interface.gradient(self.i)
         # return forward Jacobian
         return self.interface.steepest_descent_images(nabla_i, self.dW_dp)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on forward composition
         self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Modified Alternating Forward Compositional Algorithm"
 
 
@@ -1572,17 +1633,17 @@ class ModifiedAlternatingInverseCompositional(ModifiedAlternating):
     Modified Alternating Inverse Compositional (MAIC) Gauss-Newton algorithm
     """
 
-    def _compute_jacobian(self):
+    def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped appearance model gradient
         nabla_a = self.interface.gradient(self.a)
         # return inverse Jacobian
         return self.interface.steepest_descent_images(-nabla_a, self.dW_dp)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Modified Alternating Inverse Compositional Algorithm"
 
 
@@ -1591,19 +1652,22 @@ class Wiberg(LucasKanade):
     Abstract class for defining Wiberg AAM optimization algorithms.
     """
 
-    def project_out(self, J):
+    def _compute_jacobian(self) -> NDArray[Any]:
+        raise NotImplementedError
+
+    def project_out(self, J: NDArray[Any]) -> NDArray[Any]:
         # project-out appearance bases from a particular vector or matrix
         return J - self.A_m.dot(self.pinv_A_m.dot(J))
 
     def run(
         self,
-        image,
-        initial_shape,
-        gt_shape=None,
-        max_iters=20,
-        return_costs=False,
-        map_inference=False,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+        map_inference: bool = False,
+    ) -> AAMAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -1638,7 +1702,9 @@ class Wiberg(LucasKanade):
         """
 
         # define cost closure
-        def cost_closure(x, f):
+        def cost_closure(
+            x: NDArray[Any], f: Callable[[NDArray[Any]], NDArray[Any]]
+        ) -> float:
             return x.T.dot(f(x))
 
         # initialize transform
@@ -1660,7 +1726,7 @@ class Wiberg(LucasKanade):
         # initialize appearance parameters by projecting masked image
         # onto masked appearance model
         c = self.pinv_A_m.dot(i_m - self.a_bar_m)
-        self.a = self.appearance_model.instance(c)
+        self.a = self._appearance_instance(c)
         a_m = self.a.as_vector()[self.interface.i_mask]
         c_list = [c]
 
@@ -1668,7 +1734,7 @@ class Wiberg(LucasKanade):
         e_m = i_m - self.a_bar_m
 
         # update costs
-        costs = None
+        costs: list[float] | None = None
         if return_costs:
             costs = [cost_closure(e_m, self.project_out)]
 
@@ -1701,7 +1767,7 @@ class Wiberg(LucasKanade):
             # update appearance parameters
             dc = self.pinv_A_m.dot(i_m - a_m + J_m.dot(self.dp))
             c = c + dc
-            self.a = self.appearance_model.instance(c)
+            self.a = self._appearance_instance(c)
             a_m = self.a.as_vector()[self.interface.i_mask]
             c_list.append(c)
 
@@ -1709,7 +1775,7 @@ class Wiberg(LucasKanade):
             e_m = i_m - self.a_bar_m
 
             # update costs
-            if return_costs:
+            if costs is not None:
                 costs.append(cost_closure(e_m, self.project_out))
 
             # test convergence
@@ -1735,17 +1801,17 @@ class WibergForwardCompositional(Wiberg):
     Wiberg Forward Compositional (WFC) Gauss-Newton algorithm.
     """
 
-    def _compute_jacobian(self):
+    def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped image gradient
         nabla_i = self.interface.gradient(self.i)
         # return forward Jacobian
         return self.interface.steepest_descent_images(nabla_i, self.dW_dp)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on forward composition
         self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Wiberg Forward Compositional Algorithm"
 
 
@@ -1754,15 +1820,15 @@ class WibergInverseCompositional(Wiberg):
     Wiberg Inverse Compositional (WIC) Gauss-Newton algorithm.
     """
 
-    def _compute_jacobian(self):
+    def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped appearance model gradient
         nabla_a = self.interface.gradient(self.a)
         # return inverse Jacobian
         return self.interface.steepest_descent_images(-nabla_a, self.dW_dp)
 
-    def _update_warp(self):
+    def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Wiberg Inverse Compositional Algorithm"

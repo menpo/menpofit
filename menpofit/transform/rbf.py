@@ -1,9 +1,16 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 from scipy.spatial.distance import cdist
 
 from menpo.transform.rbf import R2LogR2RBF, R2LogRRBF
 
 from menpofit.differentiable import DL
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 
 class DifferentiableR2LogRRBF(R2LogRRBF, DL):
@@ -16,7 +23,7 @@ class DifferentiableR2LogRRBF(R2LogRRBF, DL):
     It can compute its own derivative with respect to landmark changes.
     """
 
-    def d_dl(self, points):
+    def d_dl(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The derivative of the basis function wrt the coordinate system
         evaluated at `points`. Let `points` be :math:`x`, then
@@ -51,7 +58,7 @@ class DifferentiableR2LogR2RBF(R2LogR2RBF, DL):
     It can compute its own derivative with respect to landmark changes.
     """
 
-    def d_dl(self, points):
+    def d_dl(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         Apply the derivative of the basis function wrt the centres and the
         points given by `points`. Let `points` be :math:`x`, then

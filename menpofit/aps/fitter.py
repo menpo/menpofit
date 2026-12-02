@@ -1,8 +1,23 @@
+from __future__ import annotations
+
+from typing import Any, cast, TYPE_CHECKING
+
 from menpofit.fitter import MultiScaleParametricFitter
 import menpofit.checks as checks
 
 from .result import APSResult
 from .algorithm.gn import GaussNewtonBaseInterface, Inverse
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpofit.aps.algorithm.gn import GaussNewton
+    from menpofit.aps.base import GenerativeAPS
+    from menpofit.aps.result import APSResult
+    from menpo.image.masked import MaskedImage
+    from menpo.shape.pointcloud import PointCloud
+    from menpo.transform.homogeneous.affine import Affine
+    from numpy.typing import NDArray
 
 
 class APSFitter(MultiScaleParametricFitter):
@@ -24,8 +39,9 @@ class APSFitter(MultiScaleParametricFitter):
         The list of algorithm objects that will perform the fitting per scale.
     """
 
-    def __init__(self, aps, algorithms):
+    def __init__(self, aps: GenerativeAPS, algorithms: Sequence[Any]) -> None:
         self._model = aps
+        assert aps.reference_shape is not None  # set by training
         # Call superclass
         super(APSFitter, self).__init__(
             scales=aps.scales,
@@ -35,7 +51,7 @@ class APSFitter(MultiScaleParametricFitter):
         )
 
     @property
-    def aps(self):
+    def aps(self) -> GenerativeAPS:
         r"""
         The trained APS model.
 
@@ -43,7 +59,9 @@ class APSFitter(MultiScaleParametricFitter):
         """
         return self._model
 
-    def warped_images(self, image, shapes):
+    def warped_images(
+        self, image: Image, shapes: list[PointCloud]
+    ) -> list[MaskedImage] | NDArray[Any]:
         r"""
         Given an input test image and a list of shapes, it warps the image
         into the shapes. This is useful for generating the warped images of a
@@ -66,12 +84,12 @@ class APSFitter(MultiScaleParametricFitter):
 
     def _fitter_result(
         self,
-        image,
-        algorithm_results,
-        affine_transforms,
-        scale_transforms,
-        gt_shape=None,
-    ):
+        image: Image,
+        algorithm_results: Sequence[Any],
+        affine_transforms: list[Affine],
+        scale_transforms: Sequence[Any],
+        gt_shape: PointCloud | None = None,
+    ) -> APSResult:
         r"""
         Function the creates the multi-scale fitting result object.
 
@@ -155,8 +173,13 @@ class GaussNewtonAPSFitter(APSFitter):
     """
 
     def __init__(
-        self, aps, gn_algorithm_cls=Inverse, n_shape=None, weight=200.0, sampling=None
-    ):
+        self,
+        aps: GenerativeAPS,
+        gn_algorithm_cls: type[GaussNewton] = Inverse,
+        n_shape: float | None = None,
+        weight: float = 200.0,
+        sampling: int | NDArray[Any] | Sequence[Any] | None = None,
+    ) -> None:
         # Check parameters. The fitter works on its own trimmed copy of the APS:
         # the one that was given is not changed
         aps = checks.trimmed_copy(aps, shape_models=n_shape)
@@ -166,7 +189,7 @@ class GaussNewtonAPSFitter(APSFitter):
         )
 
         # Get list of algorithm objects per scale
-        algorithms = []
+        algorithms: list[GaussNewton] = []
         for j in list(range(aps.n_scales)):
             # create the interface object
             interface = GaussNewtonBaseInterface(
@@ -175,7 +198,7 @@ class GaussNewtonAPSFitter(APSFitter):
                 transform=aps.shape_models[j],
                 weight=self.weight[j],
                 use_procrustes=aps.use_procrustes,
-                template=aps.appearance_models[j].mean(),
+                template=cast("Image", aps.appearance_models[j].mean()),
                 sampling=self._sampling[j],
                 patch_shape=aps.patch_shape[j],
                 patch_normalisation=aps.patch_normalisation[j],
@@ -187,7 +210,7 @@ class GaussNewtonAPSFitter(APSFitter):
         # Call superclass
         super(GaussNewtonAPSFitter, self).__init__(aps=aps, algorithms=algorithms)
 
-    def __str__(self):
+    def __str__(self) -> str:
         # Compute scale info strings
         scales_info = []
         lvl_str_tmplt = r"""   - Scale {}
@@ -203,7 +226,7 @@ class GaussNewtonAPSFitter(APSFitter):
                     self.weight[k],
                 )
             )
-        scales_info = "\n".join(scales_info)
+        scales_info_text = "\n".join(scales_info)
 
         cls_str = r"""{class_title}
  - Scales: {scales}
@@ -211,6 +234,6 @@ class GaussNewtonAPSFitter(APSFitter):
     """.format(
             class_title=self.algorithms[0].__str__(),
             scales=self.scales,
-            scales_info=scales_info,
+            scales_info=scales_info_text,
         )
         return self.aps.__str__() + cls_str

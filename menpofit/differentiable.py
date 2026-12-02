@@ -1,4 +1,12 @@
+from __future__ import annotations
+
+from typing import Any, Protocol, TYPE_CHECKING
+
 import abc
+
+if TYPE_CHECKING:
+    from menpo.shape import PointCloud
+    from numpy.typing import NDArray
 
 
 class DP(object):
@@ -14,7 +22,7 @@ class DP(object):
     __metaclass__ = abc.ABCMeta
 
     @abc.abstractmethod
-    def d_dp(self, points):
+    def d_dp(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The derivative of this spatial object with respect to the
         parametrisation changes evaluated at points.
@@ -44,7 +52,7 @@ class DX(object):
     __metaclass__ = abc.ABCMeta
 
     @abc.abstractmethod
-    def d_dx(self, points):
+    def d_dx(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The first order derivative of this spatial object with respect to
         spatial changes evaluated at points.
@@ -78,7 +86,7 @@ class DL(object):
     __metaclass__ = abc.ABCMeta
 
     @abc.abstractmethod
-    def d_dl(self, points):
+    def d_dl(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The derivative of this spatial object with respect to spatial changes
         in anchor landmark points or centres, evaluated at points.
@@ -100,3 +108,38 @@ class DL(object):
             Note that at present this assumes that the change in every
             dimension is equal.
         """
+
+
+class ParametricWarp(Protocol):
+    r"""
+    What the fitting algorithms need of a warp that has a parametrisation: it
+    can be set to a target shape, vectorized and rebuilt from its parameters, and
+    it takes its derivative with respect to the parameters. The model-driven
+    transforms and the point distribution models (:map:`OrthoPDM` and friends)
+    all have this interface.
+    """
+
+    @property
+    def n_parameters(self) -> int: ...
+    @property
+    def target(self) -> PointCloud: ...
+    def set_target(self, target: PointCloud) -> object: ...
+    def as_vector(self) -> NDArray[Any]: ...
+    def from_vector(self, vector: NDArray[Any]) -> Any: ...
+    def _from_vector_inplace(self, vector: NDArray[Any]) -> None: ...
+    def d_dp(self, points: NDArray[Any] | None) -> NDArray[Any]: ...
+
+
+class AlignmentWarp(Protocol):
+    r"""
+    What the model-driven transforms need of the alignment transform that they
+    wrap (e.g. :map:`DifferentiablePiecewiseAffine` or
+    :map:`DifferentiableThinPlateSplines`): it applies to points, can be set to
+    a target shape and takes its derivatives with respect to the landmarks and
+    to the spatial coordinates.
+    """
+
+    def _apply(self, x: NDArray[Any], **kwargs: Any) -> NDArray[Any]: ...
+    def set_target(self, target: PointCloud) -> object: ...
+    def d_dl(self, points: NDArray[Any]) -> NDArray[Any]: ...
+    def d_dx(self, points: NDArray[Any]) -> NDArray[Any]: ...

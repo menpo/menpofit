@@ -1,7 +1,14 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from menpofit.io import load_fitter
 
+if TYPE_CHECKING:
+    from menpofit.io import PickleWrappedFitter
 
-def load_frontal_face_fitter():
+
+def load_frontal_face_fitter() -> PickleWrappedFitter:
     r"""
     Loads a frontal face fitter that returns 68 facial landmark points (the
     standard iBUG68 markup) from the bounding box of a face detector.

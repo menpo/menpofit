@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 from functools import partial
 import warnings
@@ -25,6 +28,15 @@ from menpofit.fitter import (
 import menpofit.checks as checks
 
 from .algorithm import NonParametricNewton
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.result import MultiScaleNonParametricIterativeResult
+    from collections.abc import Callable, Iterable
+    from .algorithm.base import BaseSupervisedDescentAlgorithm
+    from menpo.transform.homogeneous.affine import Affine
 
 
 class SupervisedDescentFitter(MultiScaleNonParametricFitter):
@@ -156,22 +168,26 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
 
     def __init__(
         self,
-        images,
-        group=None,
-        bounding_box_group_glob=None,
-        sd_algorithm_cls=None,
-        reference_shape=None,
-        diagonal=None,
-        holistic_features=no_op,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        scales=(0.5, 1.0),
-        n_iterations=3,
-        n_perturbations=30,
-        perturb_from_gt_bounding_box=noisy_shape_from_bounding_box,
-        batch_size=None,
-        verbose=False,
-    ):
+        images: Sequence[Any],
+        group: str | None = None,
+        bounding_box_group_glob: str | None = None,
+        sd_algorithm_cls: Callable[..., BaseSupervisedDescentAlgorithm]
+        | Sequence[Callable[..., BaseSupervisedDescentAlgorithm]]
+        | None = None,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        patch_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        patch_shape: Sequence[Any] = (17, 17),
+        scales: Sequence[Any] = (0.5, 1.0),
+        n_iterations: int = 3,
+        n_perturbations: int = 30,
+        perturb_from_gt_bounding_box: Callable[
+            ..., PointCloud
+        ] = noisy_shape_from_bounding_box,
+        batch_size: int | None = None,
+        verbose: bool = False,
+    ) -> None:
         if batch_size is not None:
             raise NotImplementedError(
                 "Training an SDM with a batch size "
@@ -181,25 +197,25 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
         checks.check_diagonal(diagonal)
         scales = checks.check_scales(scales)
         n_scales = len(scales)
-        patch_features = checks.check_callable(patch_features, n_scales)
+        patch_features_list = checks.check_callable(patch_features, n_scales)
         if sd_algorithm_cls is None:
             raise ValueError("'sd_algorithm_cls' must be provided.")
-        sd_algorithm_cls = checks.check_callable(sd_algorithm_cls, n_scales)
-        holistic_features = checks.check_callable(holistic_features, n_scales)
-        patch_shape = checks.check_patch_shape(patch_shape, n_scales)
+        sd_algorithm_cls_list = checks.check_callable(sd_algorithm_cls, n_scales)
+        holistic_features_list = checks.check_callable(holistic_features, n_scales)
+        patch_shape_list = checks.check_patch_shape(patch_shape, n_scales)
 
         # Call superclass
         super(SupervisedDescentFitter, self).__init__(
             scales=scales,
             reference_shape=reference_shape,
-            holistic_features=holistic_features,
+            holistic_features=holistic_features_list,
             algorithms=[],
         )
 
         # Set parameters
-        self._sd_algorithm_cls = sd_algorithm_cls
-        self.patch_features = patch_features
-        self.patch_shape = patch_shape
+        self._sd_algorithm_cls = sd_algorithm_cls_list
+        self.patch_features = patch_features_list
+        self.patch_shape = patch_shape_list
         self.diagonal = diagonal
         self.n_perturbations = n_perturbations
         self.n_iterations = checks.check_max_iters(n_iterations, n_scales)
@@ -218,7 +234,7 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
             batch_size=batch_size,
         )
 
-    def _setup_algorithms(self):
+    def _setup_algorithms(self) -> None:
         self.algorithms = [
             self._sd_algorithm_cls[j](
                 patch_features=self.patch_features[j],
@@ -230,15 +246,16 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
 
     def _train(
         self,
-        images,
-        increment=False,
-        group=None,
-        bounding_box_group_glob=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: Sequence[Any],
+        increment: bool = False,
+        group: str | None = None,
+        bounding_box_group_glob: str | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # If batch_size is not None, then we may have a generator, else we
         # assume we have a list.
+        image_batches: Iterable[Sequence[Any]]
         if batch_size is not None:
             # Create a generator of fixed sized batches. Will still work even
             # on an infinite list.
@@ -291,14 +308,15 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
 
     def _train_batch(
         self,
-        image_batch,
-        increment=False,
-        group=None,
-        bounding_box_group_glob=None,
-        verbose=False,
-    ):
+        image_batch: Sequence[Any],
+        increment: bool = False,
+        group: str | None = None,
+        bounding_box_group_glob: str | None = None,
+        verbose: bool = False,
+    ) -> None:
         # Rescale images wrt the scale factor between the existing
         # reference_shape and their ground truth (group) shapes
+        assert self.reference_shape is not None  # set by _train
         image_batch = rescale_images_to_reference_shape(
             image_batch, group, self.reference_shape, verbose=verbose
         )
@@ -323,7 +341,7 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
                 else:
                     scale_prefix = "  - "
             else:
-                scale_prefix = None
+                scale_prefix = ""
 
             # Extract features. Features are extracted only if we are at the
             # first scale or if the features of the current scale are different
@@ -375,6 +393,7 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
                 for ii in wrap(scaled_images):
                     c_shapes = []
                     for bbox in generated_bb_func(ii):
+                        assert self.reference_shape is not None  # set by _train
                         c_s = align_shape_with_bounding_box(self.reference_shape, bbox)
                         c_shapes.append(c_s)
                     current_shapes.append(c_shapes)
@@ -448,12 +467,12 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
 
     def increment(
         self,
-        images,
-        group=None,
-        bounding_box_group_glob=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: list[Image],
+        group: str | None = None,
+        bounding_box_group_glob: str | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         r"""
         Method to increment the trained SDM with a new set of training images.
 
@@ -487,12 +506,12 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
 
     def _fitter_result(
         self,
-        image,
-        algorithm_results,
-        affine_transforms,
-        scale_transforms,
-        gt_shape=None,
-    ):
+        image: Image,
+        algorithm_results: Sequence[Any],
+        affine_transforms: list[Affine],
+        scale_transforms: Sequence[Any],
+        gt_shape: PointCloud | None = None,
+    ) -> MultiScaleNonParametricIterativeResult:
         r"""
         Function the creates the multi-scale fitting result object.
 
@@ -526,13 +545,14 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
             gt_shape=gt_shape,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         if self.diagonal is not None:
             diagonal = self.diagonal
         else:
+            assert self.reference_shape is not None  # set by training
             y, x = self.reference_shape.range()
             diagonal = np.sqrt(x**2 + y**2)
-        is_custom_perturb_func = (
+        is_custom_perturb_func: bool | str = (
             self._perturb_from_gt_bounding_box != noisy_shape_from_bounding_box
         )
         if is_custom_perturb_func:
@@ -558,7 +578,7 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
                     name_of_callable(self.patch_features[k]),
                 )
             )
-        scales_info = "\n".join(scales_info)
+        scales_info_text = "\n".join(scales_info)
 
         cls_str = r"""Supervised Descent Method
  - Regression performed using the {reg_alg} algorithm
@@ -575,7 +595,7 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
             diagonal=diagonal,
             is_custom_perturb_func=is_custom_perturb_func,
             scales=self.scales,
-            scales_info=scales_info,
+            scales_info=scales_info_text,
         )
         return cls_str
 
@@ -658,21 +678,23 @@ class SDM(SupervisedDescentFitter):
 
     def __init__(
         self,
-        images,
-        group=None,
-        bounding_box_group_glob=None,
-        reference_shape=None,
-        diagonal=None,
-        holistic_features=no_op,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        scales=(0.5, 1.0),
-        n_iterations=3,
-        n_perturbations=30,
-        perturb_from_gt_bounding_box=noisy_shape_from_bounding_box,
-        batch_size=None,
-        verbose=False,
-    ):
+        images: Sequence[Any],
+        group: str | None = None,
+        bounding_box_group_glob: str | None = None,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        patch_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        patch_shape: Sequence[Any] = (17, 17),
+        scales: Sequence[Any] = (0.5, 1.0),
+        n_iterations: int = 3,
+        n_perturbations: int = 30,
+        perturb_from_gt_bounding_box: Callable[
+            ..., PointCloud
+        ] = noisy_shape_from_bounding_box,
+        batch_size: int | None = None,
+        verbose: bool = False,
+    ) -> None:
         super(SDM, self).__init__(
             images,
             group=group,
@@ -768,22 +790,24 @@ class RegularizedSDM(SupervisedDescentFitter):
 
     def __init__(
         self,
-        images,
-        group=None,
-        bounding_box_group_glob=None,
-        alpha=0.0001,
-        reference_shape=None,
-        diagonal=None,
-        holistic_features=no_op,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        scales=(0.5, 1.0),
-        n_iterations=6,
-        n_perturbations=30,
-        perturb_from_gt_bounding_box=noisy_shape_from_bounding_box,
-        batch_size=None,
-        verbose=False,
-    ):
+        images: Sequence[Any],
+        group: str | None = None,
+        bounding_box_group_glob: str | None = None,
+        alpha: float = 0.0001,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        patch_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        patch_shape: Sequence[Any] = (17, 17),
+        scales: Sequence[Any] = (0.5, 1.0),
+        n_iterations: int = 6,
+        n_perturbations: int = 30,
+        perturb_from_gt_bounding_box: Callable[
+            ..., PointCloud
+        ] = noisy_shape_from_bounding_box,
+        batch_size: int | None = None,
+        verbose: bool = False,
+    ) -> None:
         super(RegularizedSDM, self).__init__(
             images,
             group=group,

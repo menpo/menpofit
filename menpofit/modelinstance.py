@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING, cast
+
 import numpy as np
 
 from menpo.base import Targetable, Vectorizable
@@ -8,28 +12,33 @@ from menpo.shape import mean_pointcloud
 from menpofit.builder import align_shapes
 from menpofit.differentiable import DP
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.shape.pointcloud import PointCloud
+    from numpy.typing import NDArray
 
-class _SimilarityModel(VectorizableBackedModel, MeanLinearModel):
-    def __init__(self, components, mean):
+
+class _SimilarityModel(VectorizableBackedModel, MeanLinearModel):  # type: ignore[misc]  # the instance and vector models differ on purpose
+    def __init__(self, components: NDArray[Any], mean: PointCloud) -> None:
         MeanLinearModel.__init__(self, components, mean.as_vector())
         VectorizableBackedModel.__init__(self, mean)
 
-    def project_vector(self, instance_vector):
+    def project_vector(self, instance_vector: NDArray[Any]) -> NDArray[Any]:
         return MeanLinearModel.project(self, instance_vector)
 
-    def reconstruct_vector(self, instance_vector):
+    def reconstruct_vector(self, instance_vector: NDArray[Any]) -> NDArray[Any]:
         return MeanLinearModel.reconstruct(self, instance_vector)
 
-    def instance_vector(self, weights):
+    def instance_vector(self, weights: NDArray[Any] | list[Any]) -> NDArray[Any]:
         return MeanLinearModel.instance(self, weights)
 
-    def component_vector(self, index):
+    def component_vector(self, index: int) -> NDArray[Any]:
         return MeanLinearModel.component(self, index)
 
-    def project_out_vector(self, instance_vector):
+    def project_out_vector(self, instance_vector: NDArray[Any]) -> NDArray[Any]:
         return MeanLinearModel.project_out(self, instance_vector)
 
-    def __str__(self):
+    def __str__(self) -> str:
         str_out = (
             "Similarity Transform Model \n"
             " - # features:           {}\n"
@@ -41,7 +50,7 @@ class _SimilarityModel(VectorizableBackedModel, MeanLinearModel):
         return str_out
 
 
-def similarity_2d_instance_model(shape):
+def similarity_2d_instance_model(shape: PointCloud) -> _SimilarityModel:
     r"""
     Creates a `menpo.model.MeanLinearModel` that encodes the 2D similarity
     transforms that can be applied on a 2D shape that consists of `n_points`.
@@ -82,15 +91,15 @@ class ModelInstance(Targetable, Vectorizable, DP):
         The trained model (e.g. `menpo.model.PCAModel`).
     """
 
-    def __init__(self, model):
+    def __init__(self, model: PCAModel) -> None:
         self.model = model
-        self._target = None
+        self._target: PointCloud | None = None
         # set all weights to 0 (yielding the mean, first call to
         # from_vector_inplace() or set_target() will update this)
         self._weights = np.zeros(self.model.n_components)
 
     @property
-    def n_weights(self):
+    def n_weights(self) -> int:
         r"""
         The number of parameters in the linear model.
 
@@ -99,7 +108,7 @@ class ModelInstance(Targetable, Vectorizable, DP):
         return self.model.n_components
 
     @property
-    def weights(self):
+    def weights(self) -> NDArray[Any]:
         r"""
         The weights of the model.
 
@@ -108,15 +117,16 @@ class ModelInstance(Targetable, Vectorizable, DP):
         return self._weights
 
     @property
-    def target(self):
+    def target(self) -> PointCloud:
         r"""
         The current `menpo.shape.PointCloud` that this object produces.
 
         :type: `menpo.shape.PointCloud`
         """
-        return self._target
+        # None until the first set_target(), which Targetable does not allow for
+        return cast("PointCloud", self._target)
 
-    def _target_setter(self, new_target):
+    def _target_setter(self, new_target: PointCloud) -> None:
         r"""
         Called by the Targetable framework when set_target() is called.
         This method **ONLY SETS THE NEW TARGET** it does no synchronisation
@@ -124,7 +134,7 @@ class ModelInstance(Targetable, Vectorizable, DP):
         """
         self._target = new_target
 
-    def _new_target_from_state(self):
+    def _new_target_from_state(self) -> PointCloud:
         r"""
         Return the appropriate target for the parameters provided.
         Subclasses can override this.
@@ -133,16 +143,16 @@ class ModelInstance(Targetable, Vectorizable, DP):
         -------
         new_target : model instance
         """
-        return self.model.instance(self.weights)
+        return cast("PointCloud", self.model.instance(self.weights))
 
-    def _sync_state_from_target(self):
+    def _sync_state_from_target(self) -> None:
         # 1. Find the optimum parameters and set them
         self._weights = self._weights_for_target(self.target)
         # 2. Find the closest target the model can reproduce and trigger an
         # update of our transform
         self._target_setter(self._new_target_from_state())
 
-    def _weights_for_target(self, target):
+    def _weights_for_target(self, target: PointCloud) -> NDArray[Any]:
         r"""
         Return the appropriate model weights for target provided.
         Subclasses can override this.
@@ -162,7 +172,7 @@ class ModelInstance(Targetable, Vectorizable, DP):
         """
         return self.model.project(target)
 
-    def _as_vector(self):
+    def _as_vector(self) -> NDArray[Any]:
         r"""
         Return the current parameters of this transform - this is the
         just the linear model's weights
@@ -174,7 +184,7 @@ class ModelInstance(Targetable, Vectorizable, DP):
         """
         return self.weights
 
-    def _from_vector_inplace(self, vector):
+    def _from_vector_inplace(self, vector: NDArray[Any]) -> None:
         r"""
         Updates this `menpofit.modelinstance.ModelInstance` from it's
         vectorized form (in this case, simply the weights on the linear model)
@@ -194,7 +204,7 @@ class GlobalSimilarityModel(Targetable, Vectorizable):
         The `list` of shapes to use as training data.
     """
 
-    def __init__(self, data, **kwargs):
+    def __init__(self, data: Sequence[PointCloud], **kwargs: Any) -> None:
         from menpofit.transform import DifferentiableAlignmentSimilarity
 
         aligned_shapes = align_shapes(data)
@@ -204,7 +214,7 @@ class GlobalSimilarityModel(Targetable, Vectorizable):
         self.transform = DifferentiableAlignmentSimilarity(self.target, self.target)
 
     @property
-    def n_weights(self):
+    def n_weights(self) -> int:
         r"""
         The number of parameters in the linear model.
 
@@ -213,7 +223,7 @@ class GlobalSimilarityModel(Targetable, Vectorizable):
         return 4
 
     @property
-    def weights(self):
+    def weights(self) -> NDArray[Any]:
         r"""
         The weights of the model.
 
@@ -222,15 +232,16 @@ class GlobalSimilarityModel(Targetable, Vectorizable):
         return self.transform.as_vector()
 
     @property
-    def target(self):
+    def target(self) -> PointCloud:
         r"""
         The current `menpo.shape.PointCloud` that this object produces.
 
         :type: `menpo.shape.PointCloud`
         """
-        return self._target
+        # None until the first set_target(), which Targetable does not allow for
+        return cast("PointCloud", self._target)
 
-    def set_target(self, new_target):
+    def set_target(self, new_target: PointCloud) -> None:
         r"""
         Update this object so that it attempts to recreate the ``new_target``.
 
@@ -241,9 +252,8 @@ class GlobalSimilarityModel(Targetable, Vectorizable):
         """
         self.transform.set_target(new_target)
         self._target = self.transform.apply(self.mean)
-        return self
 
-    def _as_vector(self):
+    def _as_vector(self) -> NDArray[Any]:
         r"""
         Return the current parameters of this transform - this is the
         just the linear model's weights
@@ -255,12 +265,12 @@ class GlobalSimilarityModel(Targetable, Vectorizable):
         """
         return self.transform.as_vector()
 
-    def _from_vector_inplace(self, vector):
+    def _from_vector_inplace(self, vector: NDArray[Any]) -> None:
         self.transform._from_vector_inplace(vector)
         self._target = self.transform.apply(self.mean)
 
     @property
-    def n_dims(self):
+    def n_dims(self) -> int:
         r"""
         The number of dimensions of the spatial instance of the model.
 
@@ -268,7 +278,7 @@ class GlobalSimilarityModel(Targetable, Vectorizable):
         """
         return self.mean.n_dims
 
-    def d_dp(self, _):
+    def d_dp(self, _: NDArray[Any] | None) -> NDArray[Any]:
         r"""
         Returns the Jacobian of the similarity model reshaped in order to have
         the standard Jacobian shape, i.e. ``(n_points, n_weights, n_dims)``
@@ -299,7 +309,11 @@ class PDM(ModelInstance):
         then all the components will be kept.
     """
 
-    def __init__(self, data, max_n_components=None):
+    def __init__(
+        self,
+        data: Sequence[PointCloud] | PCAModel,
+        max_n_components: int | float | None = None,
+    ) -> None:
         if isinstance(data, PCAModel):
             shape_model = data
         else:
@@ -310,10 +324,10 @@ class PDM(ModelInstance):
             shape_model.trim_components_inplace(max_n_components)
         super(PDM, self).__init__(shape_model)
         # Default target is the mean
-        self._target = self.model.mean()
+        self._target = cast("PointCloud", self.model.mean())
 
     @property
-    def n_components(self):
+    def n_components(self) -> int:
         r"""
         The number of components of the model.
 
@@ -321,7 +335,7 @@ class PDM(ModelInstance):
         """
         return self.model.n_components
 
-    def trim_components(self, n_components):
+    def trim_components(self, n_components: int | float) -> PDM:
         r"""
         Returns a new instance that uses only the first ``n_components``
         components of the model, and leaves this one as it is. Its model is
@@ -352,20 +366,20 @@ class PDM(ModelInstance):
         """
         return self._from_model(self.model.trim_components(n_components))
 
-    def _from_model(self, model):
+    def _from_model(self, model: PCAModel) -> PDM:
         # A new instance of this class, made from `model`
         return type(self)(model)
 
     @property
-    def n_dims(self):
+    def n_dims(self) -> int:
         r"""
         The number of dimensions of the spatial instance of the model
 
         :type: `int`
         """
-        return self.model.template_instance.n_dims
+        return cast("PointCloud", self.model.template_instance).n_dims
 
-    def d_dp(self, points):
+    def d_dp(self, points: NDArray[Any] | None) -> NDArray[Any]:
         r"""
         Returns the Jacobian of the similarity model reshaped in order to have
         the standard Jacobian shape, i.e. ``(n_points, n_weights, n_dims)``
@@ -381,12 +395,12 @@ class PDM(ModelInstance):
 
     def increment(
         self,
-        shapes,
-        n_shapes=None,
-        forgetting_factor=1.0,
-        max_n_components=None,
-        verbose=False,
-    ):
+        shapes: list[PointCloud],
+        n_shapes: int | None = None,
+        forgetting_factor: float = 1.0,
+        max_n_components: int | float | None = None,
+        verbose: bool = False,
+    ) -> None:
         r"""
         Update the eigenvectors, eigenvalues and mean vector of this model
         by performing incremental PCA on the given samples.
@@ -430,7 +444,7 @@ class PDM(ModelInstance):
         # Reset the target given the new model
         self.set_target(old_target)
 
-    def __str__(self):
+    def __str__(self) -> str:
         str_out = (
             "Point Distribution Model \n"
             " - centred:              {}\n"
@@ -476,18 +490,23 @@ class GlobalPDM(PDM):
         then all the components will be kept.
     """
 
-    def __init__(self, data, global_transform_cls, max_n_components=None):
+    def __init__(
+        self,
+        data: Sequence[PointCloud] | PCAModel,
+        global_transform_cls: type[Any],
+        max_n_components: int | float | None = None,
+    ) -> None:
         super(GlobalPDM, self).__init__(data, max_n_components=max_n_components)
         # Start the global_transform as an identity (first call to
         # from_vector_inplace() or set_target() will update this)
         mean = self.model.mean()
         self.global_transform = global_transform_cls(mean, mean)
 
-    def _from_model(self, model):
+    def _from_model(self, model: PCAModel) -> PDM:
         return type(self)(model, type(self.global_transform))
 
     @property
-    def n_global_parameters(self):
+    def n_global_parameters(self) -> int:
         r"""
         The number of parameters in the `global_transform`
 
@@ -496,7 +515,7 @@ class GlobalPDM(PDM):
         return self.global_transform.n_parameters
 
     @property
-    def global_parameters(self):
+    def global_parameters(self) -> NDArray[Any]:
         r"""
         The parameters for the global transform.
 
@@ -504,7 +523,7 @@ class GlobalPDM(PDM):
         """
         return self.global_transform.as_vector()
 
-    def _new_target_from_state(self):
+    def _new_target_from_state(self) -> PointCloud:
         r"""
         Return the appropriate target for the model weights provided,
         accounting for the effect of the global transform
@@ -516,7 +535,7 @@ class GlobalPDM(PDM):
         """
         return self.global_transform.apply(self.model.instance(self.weights))
 
-    def _weights_for_target(self, target):
+    def _weights_for_target(self, target: PointCloud) -> NDArray[Any]:
         r"""
         Return the appropriate model weights for target provided, accounting
         for the effect of the global transform. Note that this method
@@ -545,10 +564,10 @@ class GlobalPDM(PDM):
         # self.global_transform.target = refined_target
         return new_weights
 
-    def _update_global_transform(self, target):
+    def _update_global_transform(self, target: PointCloud) -> None:
         self.global_transform.set_target(target)
 
-    def _as_vector(self):
+    def _as_vector(self) -> NDArray[Any]:
         r"""
         Return the current parameters of this transform - this is the
         just the linear model's weights
@@ -560,7 +579,7 @@ class GlobalPDM(PDM):
         """
         return np.hstack([self.global_parameters, self.weights])
 
-    def _from_vector_inplace(self, vector):
+    def _from_vector_inplace(self, vector: NDArray[Any]) -> None:
         # First, update the global transform
         global_parameters = vector[: self.n_global_parameters]
         self._update_global_weights(global_parameters)
@@ -568,7 +587,7 @@ class GlobalPDM(PDM):
         weights = vector[self.n_global_parameters :]
         PDM._from_vector_inplace(self, weights)
 
-    def _update_global_weights(self, global_weights):
+    def _update_global_weights(self, global_weights: NDArray[Any]) -> None:
         r"""
         Hook that allows for overriding behavior when the global weights are
         set. Default implementation simply asks global_transform to
@@ -576,7 +595,7 @@ class GlobalPDM(PDM):
         """
         self.global_transform._from_vector_inplace(global_weights)
 
-    def d_dp(self, points):
+    def d_dp(self, points: NDArray[Any] | None) -> NDArray[Any]:
         r"""
         The derivative with respect to the parametrisation changes evaluated at
         points.
@@ -592,7 +611,7 @@ class GlobalPDM(PDM):
             The Jacobian with respect to the parametrisation.
         """
         # d_dp is always evaluated at the mean shape
-        points = self.model.mean().points
+        points = cast("PointCloud", self.model.mean()).points
 
         # compute dX/dp
 
@@ -604,7 +623,7 @@ class GlobalPDM(PDM):
         # by application of the chain rule dX/db is the Jacobian of the
         # model transformed by the linear component of the global transform
         # (n_points, n_weights, n_dims)
-        dS_db = PDM.d_dp(self, [])
+        dS_db = PDM.d_dp(self, None)
         # (n_points, n_dims, n_dims)
         dX_dS = self.global_transform.d_dx(points)
         # (n_points, n_weights, n_dims)
@@ -614,7 +633,7 @@ class GlobalPDM(PDM):
         # (n_points, n_params, n_dims)
         return np.hstack((dX_dq, dX_db))
 
-    def _global_transform_d_dp(self, points):
+    def _global_transform_d_dp(self, points: NDArray[Any] | None) -> NDArray[Any]:
         return self.global_transform.d_dp(points)
 
 
@@ -642,7 +661,11 @@ class OrthoPDM(GlobalPDM):
         then all the components will be kept.
     """
 
-    def __init__(self, data, max_n_components=None):
+    def __init__(
+        self,
+        data: Sequence[PointCloud] | PCAModel,
+        max_n_components: int | float | None = None,
+    ) -> None:
         from menpofit.transform import DifferentiableAlignmentSimilarity
 
         super(OrthoPDM, self).__init__(
@@ -652,12 +675,12 @@ class OrthoPDM(GlobalPDM):
         # Set target from state (after orthonormalizing)
         self._sync_target_from_state()
 
-    def _from_model(self, model):
+    def _from_model(self, model: PCAModel) -> PDM:
         return type(self)(model)
 
-    def _construct_similarity_model(self):
+    def _construct_similarity_model(self) -> None:
         # 1. Construct similarity model from the mean of the model
-        model_mean = self.model.mean()
+        model_mean = cast("PointCloud", self.model.mean())
         self.similarity_model = similarity_2d_instance_model(model_mean)
         # 2. Orthonormalize model and similarity model
         self.model.orthonormalize_against_inplace(self.similarity_model)
@@ -667,7 +690,7 @@ class OrthoPDM(GlobalPDM):
         self.similarity_weights = self.similarity_model.project(model_mean)
 
     @property
-    def global_parameters(self):
+    def global_parameters(self) -> NDArray[Any]:
         r"""
         The parameters for the global transform.
 
@@ -675,28 +698,28 @@ class OrthoPDM(GlobalPDM):
         """
         return self.similarity_weights
 
-    def _update_global_transform(self, target):
+    def _update_global_transform(self, target: PointCloud) -> None:
         self.similarity_weights = self.similarity_model.project(target)
         self._update_global_weights(self.similarity_weights)
 
-    def _update_global_weights(self, global_weights):
+    def _update_global_weights(self, global_weights: NDArray[Any]) -> None:
         self.similarity_weights = global_weights
         new_target = self.similarity_model.instance(global_weights)
         self.global_transform.set_target(new_target)
 
-    def _global_transform_d_dp(self, points):
+    def _global_transform_d_dp(self, points: NDArray[Any] | None) -> NDArray[Any]:
         return self.similarity_model.components.reshape(
             self.n_global_parameters, -1, self.n_dims
         ).swapaxes(0, 1)
 
     def increment(
         self,
-        shapes,
-        n_shapes=None,
-        forgetting_factor=1.0,
-        max_n_components=None,
-        verbose=False,
-    ):
+        shapes: list[PointCloud],
+        n_shapes: int | None = None,
+        forgetting_factor: float = 1.0,
+        max_n_components: int | float | None = None,
+        verbose: bool = False,
+    ) -> None:
         r"""
         Update the eigenvectors, eigenvalues and mean vector of this model
         by performing incremental PCA on the given samples.
@@ -742,7 +765,7 @@ class OrthoPDM(GlobalPDM):
         # Reset the target given the new models
         self.set_target(old_target)
 
-    def __str__(self):
+    def __str__(self) -> str:
         str_out = (
             "Point Distribution Model with Similarity Transform \n"
             " - total # components:      {}\n"

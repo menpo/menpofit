@@ -1,10 +1,28 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
+from scipy.sparse import bsr_matrix
+
 import numpy as np
 
 from menpo.feature import gradient as fast_gradient
 from menpo.image import Image
 
 from ..result import APSAlgorithmResult
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from menpo.image.base import Image
+    from menpo.model.gmrf import GMRFModel
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.aps.result import APSAlgorithmResult
+    from menpofit.modelinstance import OrthoPDM
+    from numpy.typing import NDArray
+
+    # the precision matrix of a GMRF: block sparse, or dense
+    Precision = bsr_matrix[Any] | NDArray[Any]
+    from numpy.typing import NDArray
 
 
 # ----------- INTERFACE -----------
@@ -39,16 +57,16 @@ class GaussNewtonBaseInterface(object):
 
     def __init__(
         self,
-        appearance_model,
-        deformation_model,
-        transform,
-        weight,
-        use_procrustes,
-        template,
-        sampling,
-        patch_shape,
-        patch_normalisation,
-    ):
+        appearance_model: GMRFModel,
+        deformation_model: GMRFModel,
+        transform: OrthoPDM,
+        weight: float,
+        use_procrustes: bool,
+        template: Image,
+        sampling: NDArray[Any] | None,
+        patch_shape: tuple[int, int],
+        patch_normalisation: Callable[[NDArray[Any]], NDArray[Any]],
+    ) -> None:
         self.appearance_model = appearance_model
         self.deformation_model = deformation_model
         self.weight = weight
@@ -61,7 +79,7 @@ class GaussNewtonBaseInterface(object):
         # build the sampling mask
         self._build_sampling_mask(sampling)
 
-    def _build_sampling_mask(self, sampling):
+    def _build_sampling_mask(self, sampling: NDArray[Any] | None) -> None:
         if sampling is None:
             sampling = np.ones(self.patch_shape, dtype=bool)
 
@@ -76,7 +94,7 @@ class GaussNewtonBaseInterface(object):
         )
         self.sampling = sampling
 
-    def ds_dp(self):
+    def ds_dp(self) -> NDArray[Any]:
         r"""
         Calculates the shape jacobian. That is
 
@@ -90,7 +108,7 @@ class GaussNewtonBaseInterface(object):
         """
         return np.rollaxis(self.transform.d_dp(None), -1)
 
-    def ds_dp_vectorized(self):
+    def ds_dp_vectorized(self) -> NDArray[Any]:
         r"""
         Calculates the vectorized shape jacobian. That is
 
@@ -105,16 +123,19 @@ class GaussNewtonBaseInterface(object):
         n_params = self.ds_dp().shape[-1]
         return self.ds_dp().reshape([-1, n_params], order="F")
 
-    def Q_d(self):
+    def Q_d(self) -> NDArray[Any]:
         r"""
         Returns the deformation precision matrix :math:`\mathbf{Q}_d` that
         has size :math:`2n \times 2n`.
 
         :type: `ndarray`
         """
-        return self.deformation_model.precision
+        precision = self.deformation_model.precision
+        # the deformation model is built dense
+        assert isinstance(precision, np.ndarray)
+        return precision
 
-    def H_s(self):
+    def H_s(self) -> NDArray[Any]:
         r"""
         Calculates the deformation Hessian matrix
 
@@ -129,7 +150,7 @@ class GaussNewtonBaseInterface(object):
         tmp = self.ds_dp_vectorized().T.dot(self.Q_d())
         return tmp.dot(self.ds_dp_vectorized()) * self.weight
 
-    def warp(self, image):
+    def warp(self, image: Image) -> Image:
         r"""
         Function that warps the input image, i.e. extracts the patches and
         normalizes them.
@@ -147,10 +168,11 @@ class GaussNewtonBaseInterface(object):
         parts = image.extract_patches(
             self.transform.target, patch_shape=self.patch_shape, as_single_array=True
         )
+        assert isinstance(parts, np.ndarray)  # as_single_array=True
         parts = self.patch_normalisation(parts)
         return Image(parts, copy=False)
 
-    def gradient(self, image):
+    def gradient(self, image: Image) -> NDArray[Any]:
         r"""
         Function that computes the gradient of the image.
 
@@ -170,7 +192,9 @@ class GaussNewtonBaseInterface(object):
         # between parts
         return nabla.reshape((2,) + pixels.shape)
 
-    def steepest_descent_images(self, nabla, ds_dp):
+    def steepest_descent_images(
+        self, nabla: NDArray[Any], ds_dp: NDArray[Any]
+    ) -> NDArray[Any]:
         r"""
         Function that computes the steepest descent images, i.e.
 
@@ -199,16 +223,14 @@ class GaussNewtonBaseInterface(object):
         # nabla: dims x parts x off x ch x (h x w)
         # dS_dp: dims x parts x                             x params
         # sdi:          parts x off x ch x (h x w) x params
-        sdi = 0
         a = nabla[..., None] * ds_dp[..., None, None, None, :]
-        for d in a:
-            sdi += d
+        sdi = a.sum(axis=0)
 
         # reshape steepest descent images
         # sdi: (parts x offsets x ch x w x h) x params
         return sdi.reshape((-1, sdi.shape[-1]))
 
-    def J_a_T_Q_a(self, J_a, Q_a):
+    def J_a_T_Q_a(self, J_a: NDArray[Any], Q_a: Precision) -> NDArray[Any]:
         r"""
         Function that computes the dot product between the appearance
         jacobian and the precision matrix, i.e.
@@ -237,7 +259,9 @@ class GaussNewtonBaseInterface(object):
         # Q_a: (parts x offsets x ch x w x h) x (parts x offsets x ch x w x h)
         return Q_a.dot(J_a).T
 
-    def warped_images(self, image, shapes):
+    def warped_images(
+        self, image: Image, shapes: list[PointCloud]
+    ) -> list[NDArray[Any]]:
         r"""
         Given an input test image and a list of shapes, it warps the image
         into the shapes. This is useful for generating the warped images of a
@@ -264,15 +288,15 @@ class GaussNewtonBaseInterface(object):
 
     def algorithm_result(
         self,
-        image,
-        shapes,
-        shape_parameters,
-        initial_shape=None,
-        gt_shape=None,
-        appearance_costs=None,
-        deformation_costs=None,
-        costs=None,
-    ):
+        image: Image,
+        shapes: list[PointCloud],
+        shape_parameters: list[NDArray[Any]],
+        initial_shape: PointCloud | None = None,
+        gt_shape: PointCloud | None = None,
+        appearance_costs: list[float] | None = None,
+        deformation_costs: list[float] | None = None,
+        costs: list[float] | None = None,
+    ) -> APSAlgorithmResult:
         r"""
         Returns an APS iterative optimization result object.
 
@@ -332,13 +356,15 @@ class GaussNewton(object):
         Value for checking the convergence of the optimization.
     """
 
-    def __init__(self, aps_interface, eps=10**-5):
+    def __init__(
+        self, aps_interface: GaussNewtonBaseInterface, eps: float = 10**-5
+    ) -> None:
         self.eps = eps
         self.interface = aps_interface
         self._precompute()
 
     @property
-    def appearance_model(self):
+    def appearance_model(self) -> GMRFModel:
         r"""
         Returns the appearance GMRF model.
 
@@ -347,7 +373,7 @@ class GaussNewton(object):
         return self.interface.appearance_model
 
     @property
-    def deformation_model(self):
+    def deformation_model(self) -> GMRFModel:
         r"""
         Returns the deformation GMRF model.
 
@@ -356,7 +382,7 @@ class GaussNewton(object):
         return self.interface.deformation_model
 
     @property
-    def transform(self):
+    def transform(self) -> OrthoPDM:
         r"""
         Returns the motion model.
 
@@ -365,7 +391,7 @@ class GaussNewton(object):
         return self.interface.transform
 
     @property
-    def template(self):
+    def template(self) -> Image:
         r"""
         Returns the template (usually the mean appearance).
 
@@ -373,17 +399,19 @@ class GaussNewton(object):
         """
         return self.interface.template
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # grab number of shape parameters
         self.n = self.transform.n_parameters
 
         # grab appearance model precision
-        self.Q_a = self.appearance_model.precision
+        self.Q_a: Precision = self.appearance_model.precision
         # mask it only if the sampling mask is not all True
         if not np.all(self.interface.sampling):
+            # masking needs a sparse precision matrix
+            assert isinstance(self.Q_a, bsr_matrix)
             x, y = np.meshgrid(self.interface.i_mask, self.interface.i_mask)
             tmp = self.Q_a.tolil()[x, y]
-            self.Q_a = tmp.tobsr()
+            self.Q_a = tmp.tobsr()  # type: ignore[attr-defined]  # fancy indexing of a lil matrix is sparse
 
         # grab appearance model mean
         self.a_bar = self.appearance_model.mean()
@@ -396,7 +424,7 @@ class Inverse(GaussNewton):
     Inverse Gauss-Newton algorithm for APS.
     """
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # call super method
         super(Inverse, self)._precompute()
         # compute shape jacobian
@@ -412,12 +440,17 @@ class Inverse(GaussNewton):
         H = self._J_a_T_Q_a.dot(J_a) + self._H_s
         self._inv_H = np.linalg.inv(H)
 
-    def _algorithm_str(self):
+    def _algorithm_str(self) -> str:
         return "Inverse Gauss-Newton"
 
     def run(
-        self, image, initial_shape, gt_shape=None, max_iters=20, return_costs=False
-    ):
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: float = 20,
+        return_costs: bool = False,
+    ) -> APSAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -449,19 +482,21 @@ class Inverse(GaussNewton):
         """
 
         # define cost closures
-        def appearance_cost_closure(x):
-            return self.appearance_model._mahalanobis_distance(
-                x[..., None].T, subtract_mean=False, square_root=False
+        def appearance_cost_closure(x: NDArray[Any]) -> float:
+            return float(
+                self.appearance_model._mahalanobis_distance(
+                    x[..., None].T, subtract_mean=False, square_root=False
+                )
             )
 
-        def deformation_cost_closure(x):
+        def deformation_cost_closure(x: PointCloud) -> float:
             tmp_shape = x.from_vector(
                 x.as_vector() - self.deformation_model.mean_vector
             )
             cost = self.deformation_model.mahalanobis_distance(
                 tmp_shape, subtract_mean=False, square_root=False
             )
-            return cost * self.interface.weight
+            return float(cost * self.interface.weight)
 
             # initialize transform
 
@@ -484,9 +519,9 @@ class Inverse(GaussNewton):
         self.e_m = i_m - self.a_bar_m
 
         # update costs
-        appearance_costs = None
-        deformation_costs = None
-        costs = None
+        appearance_costs: list[float] | None = None
+        deformation_costs: list[float] | None = None
+        costs: list[float] | None = None
         if return_costs:
             appearance_costs = [appearance_cost_closure(self.e_m)]
             deformation_costs = [deformation_cost_closure(shapes[-1])]
@@ -516,7 +551,11 @@ class Inverse(GaussNewton):
             self.e_m = i_m - self.a_bar_m
 
             # update costs
-            if return_costs:
+            if (
+                appearance_costs is not None
+                and deformation_costs is not None
+                and costs is not None
+            ):
                 appearance_costs.append(appearance_cost_closure(self.e_m))
                 deformation_costs.append(deformation_cost_closure(shapes[-1]))
                 costs.append(appearance_costs[-1] + deformation_costs[-1])
@@ -539,7 +578,7 @@ class Inverse(GaussNewton):
             costs=costs,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Inverse Weighted Gauss-Newton Algorithm with fixed Jacobian and Hessian"
 
 
@@ -552,7 +591,7 @@ class Forward(GaussNewton):
               purposes. Use `Inverse` instead.
     """
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # call super method
         super(Forward, self)._precompute()
         # compute shape jacobian
@@ -560,12 +599,17 @@ class Forward(GaussNewton):
         # compute shape hessian
         self._H_s = self.interface.H_s()
 
-    def _algorithm_str(self):
+    def _algorithm_str(self) -> str:
         return "Forward Gauss-Newton"
 
     def run(
-        self, image, initial_shape, gt_shape=None, max_iters=20, return_costs=False
-    ):
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: float = 20,
+        return_costs: bool = False,
+    ) -> APSAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -597,19 +641,21 @@ class Forward(GaussNewton):
         """
 
         # define cost closures
-        def appearance_cost_closure(x):
-            return self.appearance_model._mahalanobis_distance(
-                x[..., None].T, subtract_mean=False, square_root=False
+        def appearance_cost_closure(x: NDArray[Any]) -> float:
+            return float(
+                self.appearance_model._mahalanobis_distance(
+                    x[..., None].T, subtract_mean=False, square_root=False
+                )
             )
 
-        def deformation_cost_closure(x):
+        def deformation_cost_closure(x: PointCloud) -> float:
             tmp_shape = x.from_vector(
                 x.as_vector() - self.deformation_model.mean_vector
             )
             cost = self.deformation_model.mahalanobis_distance(
                 tmp_shape, subtract_mean=False, square_root=False
             )
-            return cost * self.interface.weight
+            return float(cost * self.interface.weight)
 
         # initialize transform
         self.transform.set_target(initial_shape)
@@ -631,9 +677,9 @@ class Forward(GaussNewton):
         self.e_m = i_m - self.a_bar_m
 
         # update costs
-        appearance_costs = None
-        deformation_costs = None
-        costs = None
+        appearance_costs: list[float] | None = None
+        deformation_costs: list[float] | None = None
+        costs: list[float] | None = None
         if return_costs:
             appearance_costs = [appearance_cost_closure(self.e_m)]
             deformation_costs = [deformation_cost_closure(shapes[-1])]
@@ -675,7 +721,11 @@ class Forward(GaussNewton):
             self.e_m = i_m - self.a_bar_m
 
             # update costs
-            if return_costs:
+            if (
+                appearance_costs is not None
+                and deformation_costs is not None
+                and costs is not None
+            ):
                 appearance_costs.append(appearance_cost_closure(self.e_m))
                 deformation_costs.append(deformation_cost_closure(shapes[-1]))
                 costs.append(appearance_costs[-1] + deformation_costs[-1])
@@ -698,5 +748,5 @@ class Forward(GaussNewton):
             costs=costs,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Forward Gauss-Newton Algorithm"

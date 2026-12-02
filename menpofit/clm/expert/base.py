@@ -1,12 +1,22 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import warnings
 import numpy as np
 
 from menpo.feature import ndfeature
 from menpofit.math.correlationfilter import mccf, imccf
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from numpy.typing import NDArray
+
 
 @ndfeature
-def probability_map(x, axes=(-2, -1)):
+def probability_map(
+    x: NDArray[Any], axes: int | tuple[int, ...] | None = (-2, -1)
+) -> NDArray[Any]:
     r"""
     Generates the probability MAP of the image.
 
@@ -69,11 +79,22 @@ class IncrementalCorrelationFilterThinWrapper(object):
         ============= =======================================================
     """
 
-    def __init__(self, cf_callable=mccf, icf_callable=imccf):
+    def __init__(
+        self,
+        cf_callable: Callable[..., Any] = mccf,
+        icf_callable: Callable[..., Any] = imccf,
+    ) -> None:
         self.cf_callable = cf_callable
         self.icf_callable = icf_callable
 
-    def increment(self, A, B, n_x, Z, t):
+    def increment(
+        self,
+        A: NDArray[Any],
+        B: NDArray[Any],
+        n_x: int,
+        Z: list[NDArray[Any]] | NDArray[Any],
+        t: NDArray[Any],
+    ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
         r"""
         Method that trains the correlation filter.
 
@@ -109,7 +130,9 @@ class IncrementalCorrelationFilterThinWrapper(object):
             Z = np.asarray(Z)
         return self.icf_callable(A, B, n_x, Z, t)
 
-    def train(self, X, t):
+    def train(
+        self, X: list[NDArray[Any]] | NDArray[Any], t: NDArray[Any]
+    ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
         r"""
         Method that trains the correlation filter.
 

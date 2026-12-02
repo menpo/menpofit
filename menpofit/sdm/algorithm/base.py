@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, Protocol, TYPE_CHECKING
+
 from functools import partial
 import numpy as np
 
@@ -8,17 +11,60 @@ from menpofit.fitter import raise_costs_warning
 from menpofit.visualize import print_progress
 from menpofit.result import NonParametricIterativeResult, ParametricIterativeResult
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpo.model.pca import PCAVectorModel
+    from collections.abc import Callable
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.differentiable import ParametricWarp
+    from menpofit.result import (
+        MultiScaleNonParametricIterativeResult,
+        MultiScaleParametricIterativeResult,
+    )
+    from numpy.typing import NDArray
+
+
+class Regressor(Protocol):
+    r"""
+    What a cascaded-regression algorithm needs of each of its regressors.
+    """
+
+    def train(self, X: NDArray[Any], Y: NDArray[Any]) -> None: ...
+    def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None: ...
+    def predict(self, x: NDArray[Any]) -> NDArray[Any]: ...
+
 
 class BaseSupervisedDescentAlgorithm(object):
     r"""
     Abstract class for defining a Supervised Descent algorithm.
     """
 
+    # Set by the concrete algorithms
+    n_iterations: int
+    patch_shape: tuple[int, ...]
+    patch_features: Callable[[NDArray[Any]], NDArray[Any]]
+    _compute_error: Callable[..., float]
+    _regressor_cls: Callable[[], Regressor]
+    regressors: list[Regressor]
+
     @property
-    def _multi_scale_fitter_result(self):
+    def _multi_scale_fitter_result(
+        self,
+    ) -> (
+        type[MultiScaleNonParametricIterativeResult]
+        | type[MultiScaleParametricIterativeResult]
+    ):
         raise NotImplementedError()
 
-    def train(self, images, gt_shapes, current_shapes, prefix="", verbose=False):
+    def train(
+        self,
+        images: list[Image],
+        gt_shapes: list[PointCloud],
+        current_shapes: list[list[PointCloud]],
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> list[list[PointCloud]]:
         r"""
         Method to train the model given a set of initial shapes.
 
@@ -50,7 +96,14 @@ class BaseSupervisedDescentAlgorithm(object):
             verbose=verbose,
         )
 
-    def increment(self, images, gt_shapes, current_shapes, prefix="", verbose=False):
+    def increment(
+        self,
+        images: list[Image],
+        gt_shapes: list[PointCloud],
+        current_shapes: list[list[PointCloud]],
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> list[list[PointCloud]]:
         r"""
         Method to increment the model with the set of current shapes.
 
@@ -83,13 +136,13 @@ class BaseSupervisedDescentAlgorithm(object):
 
     def _train(
         self,
-        images,
-        gt_shapes,
-        current_shapes,
-        increment=False,
-        prefix="",
-        verbose=False,
-    ):
+        images: list[Image],
+        gt_shapes: list[PointCloud],
+        current_shapes: list[list[PointCloud]],
+        increment: bool = False,
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> list[list[PointCloud]]:
         if not increment:
             # Reset the regressors
             self.regressors = []
@@ -143,21 +196,43 @@ class BaseSupervisedDescentAlgorithm(object):
 
         return current_shapes
 
-    def _compute_delta_x(self, gt_shapes, current_shapes):
+    def _compute_delta_x(
+        self, gt_shapes: list[PointCloud], current_shapes: list[list[PointCloud]]
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         raise NotImplementedError()
 
-    def _update_estimates(self, estimated_delta_x, delta_x, gt_x, current_shapes):
+    def _update_estimates(
+        self,
+        estimated_delta_x: NDArray[Any],
+        delta_x: NDArray[Any],
+        gt_x: NDArray[Any],
+        current_shapes: list[list[PointCloud]],
+    ) -> None:
         raise NotImplementedError()
 
     def _compute_training_features(
-        self, images, gt_shapes, current_shapes, prefix="", verbose=False
-    ):
+        self,
+        images: list[Image],
+        gt_shapes: list[PointCloud],
+        current_shapes: list[list[PointCloud]],
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> NDArray[Any]:
         raise NotImplementedError()
 
-    def _compute_test_features(self, image, current_shape):
+    def _compute_test_features(
+        self, image: Image, current_shape: PointCloud
+    ) -> NDArray[Any]:
         raise NotImplementedError()
 
-    def run(self, image, initial_shape, gt_shape=None, return_costs=False, **kwargs):
+    def run(
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        return_costs: bool = False,
+        **kwargs: Any,
+    ) -> NonParametricIterativeResult | ParametricIterativeResult:
         r"""
         Run the predictor to an image given an initial shape.
 
@@ -181,18 +256,23 @@ class BaseSupervisedDescentAlgorithm(object):
 
     def _print_regression_info(
         self,
-        template_shape,
-        gt_shapes,
-        n_perturbations,
-        delta_x,
-        estimated_delta_x,
-        level_index,
-        prefix="",
-    ):
+        template_shape: PointCloud,
+        gt_shapes: list[PointCloud],
+        n_perturbations: int,
+        delta_x: NDArray[Any],
+        estimated_delta_x: NDArray[Any],
+        level_index: int,
+        prefix: str = "",
+    ) -> None:
         raise NotImplementedError()
 
 
-def features_per_patch(image, shape, patch_shape, features_callable):
+def features_per_patch(
+    image: Image,
+    shape: PointCloud,
+    patch_shape: tuple[int, ...],
+    features_callable: Callable[..., Any],
+) -> NDArray[Any]:
     r"""
     Method that first extracts patches and then features from these patches.
 
@@ -219,7 +299,12 @@ def features_per_patch(image, shape, patch_shape, features_callable):
     return np.hstack(patch_features)
 
 
-def features_per_shapes(image, shapes, patch_shape, features_callable):
+def features_per_shapes(
+    image: Image,
+    shapes: list[PointCloud],
+    patch_shape: tuple[int, ...],
+    features_callable: Callable[..., Any],
+) -> NDArray[Any]:
     r"""
     Method that given multiple shapes for an image, it first extracts patches
     that correspond to the shapes and then features from these patches.
@@ -247,8 +332,13 @@ def features_per_shapes(image, shapes, patch_shape, features_callable):
 
 
 def features_per_image(
-    images, shapes, patch_shape, features_callable, prefix="", verbose=False
-):
+    images: Sequence[Any],
+    shapes: list[list[PointCloud]],
+    patch_shape: tuple[int, ...],
+    features_callable: Callable[..., Any],
+    prefix: str = "",
+    verbose: bool = False,
+) -> NDArray[Any]:
     r"""
     Method that given multiple images with multiple shapes per image, it first
     extracts patches that correspond to the shapes and then features from
@@ -287,7 +377,9 @@ def features_per_image(
     return np.vstack(patch_features)
 
 
-def compute_non_parametric_delta_x(gt_shapes, current_shapes):
+def compute_non_parametric_delta_x(
+    gt_shapes: list[PointCloud], current_shapes: list[list[PointCloud]]
+) -> tuple[NDArray[Any], NDArray[Any]]:
     r"""
     Method that computes the difference between a given set of current shapes
     and the corresponding ground truth shapes.
@@ -329,7 +421,12 @@ def compute_non_parametric_delta_x(gt_shapes, current_shapes):
     return delta_x, gt_x
 
 
-def update_non_parametric_estimates(estimated_delta_x, delta_x, gt_x, current_shapes):
+def update_non_parametric_estimates(
+    estimated_delta_x: NDArray[Any],
+    delta_x: NDArray[Any],
+    gt_x: NDArray[Any],
+    current_shapes: list[list[PointCloud]],
+) -> None:
     r"""
     Method that updates the current shapes given the current estimation of the
     increments. Note that the `current_shapes` and `delta_x` get updated inplace.
@@ -360,15 +457,15 @@ def update_non_parametric_estimates(estimated_delta_x, delta_x, gt_x, current_sh
 
 
 def print_non_parametric_info(
-    template_shape,
-    gt_shapes,
-    n_perturbations,
-    delta_x,
-    estimated_delta_x,
-    level_index,
-    compute_error_f,
-    prefix="",
-):
+    template_shape: PointCloud,
+    gt_shapes: list[PointCloud],
+    n_perturbations: int,
+    delta_x: NDArray[Any],
+    estimated_delta_x: NDArray[Any],
+    level_index: int,
+    compute_error_f: Callable[..., Any],
+    prefix: str = "",
+) -> None:
     r"""
     Method that prints information when training a non-parametric cascaded
     regression algorithm.
@@ -394,7 +491,7 @@ def print_non_parametric_info(
         The prefix attached to the printed information.
     """
     print_dynamic("{}(Iteration {}) - Calculating errors".format(prefix, level_index))
-    errors = []
+    errors: list[float] = []
     for j, (dx, edx) in enumerate(zip(delta_x, estimated_delta_x)):
         s1 = template_shape.from_vector(dx)
         s2 = template_shape.from_vector(edx)
@@ -412,15 +509,15 @@ def print_non_parametric_info(
 
 
 def print_parametric_info(
-    model,
-    gt_shapes,
-    n_perturbations,
-    delta_x,
-    estimated_delta_x,
-    level_index,
-    compute_error_f,
-    prefix="",
-):
+    model: ParametricWarp,
+    gt_shapes: list[PointCloud],
+    n_perturbations: int,
+    delta_x: NDArray[Any],
+    estimated_delta_x: NDArray[Any],
+    level_index: int,
+    compute_error_f: Callable[..., Any],
+    prefix: str = "",
+) -> None:
     r"""
     Method that prints information when training a parametric cascaded regression
     algorithm.
@@ -446,7 +543,7 @@ def print_parametric_info(
         The prefix attached to the printed information.
     """
     print_dynamic("{}(Iteration {}) - Calculating errors".format(prefix, level_index))
-    errors = []
+    errors: list[float] = []
     for j, (dx, edx) in enumerate(zip(delta_x, estimated_delta_x)):
         model._from_vector_inplace(dx)
         s1 = model.target
@@ -466,7 +563,11 @@ def print_parametric_info(
     )
 
 
-def compute_parametric_delta_x(gt_shapes, current_shapes, model):
+def compute_parametric_delta_x(
+    gt_shapes: list[PointCloud],
+    current_shapes: list[list[PointCloud]],
+    model: ParametricWarp,
+) -> tuple[NDArray[Any], NDArray[Any]]:
     r"""
     Method that, given a linear parametric model, computes the difference
     between a set of current shape parameters and the corresponding ground truth
@@ -513,8 +614,12 @@ def compute_parametric_delta_x(gt_shapes, current_shapes, model):
 
 
 def update_parametric_estimates(
-    estimated_delta_x, delta_x, gt_x, current_shapes, model
-):
+    estimated_delta_x: NDArray[Any],
+    delta_x: NDArray[Any],
+    gt_x: NDArray[Any],
+    current_shapes: list[list[PointCloud]],
+    model: ParametricWarp,
+) -> None:
     r"""
     Method that updates the current shape parameters given the current estimation
     of the parameters increments. Note that the `current_shapes` and `delta_x`
@@ -553,14 +658,14 @@ def update_parametric_estimates(
 
 
 def build_appearance_model(
-    images,
-    gt_shapes,
-    patch_shape,
-    patch_features,
-    appearance_model_cls,
-    verbose=False,
-    prefix="",
-):
+    images: Sequence[Image],
+    gt_shapes: Sequence[PointCloud],
+    patch_shape: tuple[int, ...],
+    patch_features: Callable[..., Any],
+    appearance_model_cls: Callable[[NDArray[Any]], PCAVectorModel],
+    verbose: bool = False,
+    prefix: str = "",
+) -> PCAVectorModel:
     r"""
     Method that builds a parametric patch-based appearance model.
 
@@ -597,15 +702,31 @@ def build_appearance_model(
         for gt_s, im in wrap(list(zip(gt_shapes, images)))
     ]
     # Calculate appearance model from extracted gt patches
-    gt_patches = np.array(gt_patches).reshape([n_images, -1])
+    gt_patches_array = np.array(gt_patches).reshape([n_images, -1])
     if verbose:
         print_dynamic("{}Building Appearance Model".format(prefix))
-    return appearance_model_cls(gt_patches)
+    return appearance_model_cls(gt_patches_array)
+
+
+class _NonParametricAlgorithm(Protocol):
+    regressors: list[Regressor]
+
+    def _compute_test_features(
+        self, image: Image, current_shape: PointCloud
+    ) -> NDArray[Any]: ...
+
+
+class _ParametricAlgorithm(_NonParametricAlgorithm, Protocol):
+    shape_model: ParametricWarp | None
 
 
 def fit_parametric_shape(
-    image, initial_shape, parametric_algorithm, gt_shape=None, return_costs=False
-):
+    image: Image,
+    initial_shape: PointCloud,
+    parametric_algorithm: _ParametricAlgorithm,
+    gt_shape: PointCloud | None = None,
+    return_costs: bool = False,
+) -> ParametricIterativeResult:
     r"""
     Method that fits a parametric cascaded regression algorithm to an image.
 
@@ -636,13 +757,14 @@ def fit_parametric_shape(
     if return_costs:
         raise_costs_warning(parametric_algorithm)
 
+    shape_model = parametric_algorithm.shape_model
+    assert shape_model is not None  # set when the algorithm is trained
+
     # set current shape and initialize list of shapes
-    parametric_algorithm.shape_model.set_target(initial_shape)
-    current_shape = initial_shape.from_vector(
-        parametric_algorithm.shape_model.target.as_vector().copy()
-    )
-    shapes = []
-    shape_parameters = [parametric_algorithm.shape_model.as_vector()]
+    shape_model.set_target(initial_shape)
+    current_shape = initial_shape.from_vector(shape_model.target.as_vector().copy())
+    shapes: list[PointCloud] = []
+    shape_parameters = [shape_model.as_vector()]
 
     # Cascaded Regression loop
     for r in parametric_algorithm.regressors:
@@ -653,11 +775,9 @@ def fit_parametric_shape(
         dx = r.predict(features).ravel()
 
         # update current shape
-        p = parametric_algorithm.shape_model.as_vector() + dx
-        parametric_algorithm.shape_model._from_vector_inplace(p)
-        current_shape = current_shape.from_vector(
-            parametric_algorithm.shape_model.target.as_vector().copy()
-        )
+        p = shape_model.as_vector() + dx
+        shape_model._from_vector_inplace(p)
+        current_shape = current_shape.from_vector(shape_model.target.as_vector().copy())
         shapes.append(current_shape)
         shape_parameters.append(p)
 
@@ -672,8 +792,12 @@ def fit_parametric_shape(
 
 
 def fit_non_parametric_shape(
-    image, initial_shape, non_parametric_algorithm, gt_shape=None, return_costs=False
-):
+    image: Image,
+    initial_shape: PointCloud,
+    non_parametric_algorithm: _NonParametricAlgorithm,
+    gt_shape: PointCloud | None = None,
+    return_costs: bool = False,
+) -> NonParametricIterativeResult:
     r"""
     Method that fits a non-parametric cascaded regression algorithm to an image.
 
@@ -706,7 +830,7 @@ def fit_non_parametric_shape(
 
     # set current shape and initialize list of shapes
     current_shape = initial_shape
-    shapes = []
+    shapes: list[PointCloud] = []
 
     # Cascaded Regression loop
     for r in non_parametric_algorithm.regressors:

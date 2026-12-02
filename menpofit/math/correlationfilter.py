@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 from numpy.fft import fft2, ifft2, ifftshift
 from scipy.sparse import spdiags, eye as speye
@@ -5,8 +9,19 @@ from scipy.sparse.linalg import spsolve
 
 from menpofit.math.fft_utils import pad, crop
 
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+    from scipy.sparse import dia_matrix
+    from menpofit.math.fft_utils import PadMode
 
-def mosse(X, y, l=0.01, boundary="constant", crop_filter=True):
+
+def mosse(
+    X: NDArray[Any],
+    y: NDArray[Any],
+    l: float = 0.01,
+    boundary: PadMode = "constant",
+    crop_filter: bool = True,
+) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
     r"""
     Minimum Output Sum of Squared Errors (MOSSE) filter.
 
@@ -62,8 +77,8 @@ def mosse(X, y, l=0.01, boundary="constant", crop_filter=True):
     fft_ext_y = fft2(ext_y)
 
     # auto and cross spectral energy matrices
-    sXX = 0
-    sXY = 0
+    sXX: NDArray[Any] | int = 0
+    sXY: NDArray[Any] | int = 0
     # for each training image and desired response
     for x in X:
         # extend image
@@ -75,22 +90,33 @@ def mosse(X, y, l=0.01, boundary="constant", crop_filter=True):
         sXX += fft_ext_x.conj() * fft_ext_x
         sXY += fft_ext_x.conj() * fft_ext_y
 
+    assert not isinstance(sXX, int) and not isinstance(sXY, int)  # X is not empty
     # compute desired correlation filter
     fft_ext_f = sXY / (sXX + l)
     # reshape extended filter to extended image shape
     fft_ext_f = fft_ext_f.reshape((k, ext_h, ext_w))
 
     # compute extended filter inverse fft
-    f = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
+    filt = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
 
     if crop_filter:
         # crop extended filter to match desired response shape
-        f = crop(f, y_shape)
+        filt = crop(filt, y_shape)
 
-    return f, sXY, sXX
+    return filt, sXY, sXX
 
 
-def imosse(A, B, n_ab, X, y, l=0.01, boundary="constant", crop_filter=True, f=1.0):
+def imosse(
+    A: NDArray[Any],
+    B: NDArray[Any],
+    n_ab: float,
+    X: NDArray[Any],
+    y: NDArray[Any],
+    l: float = 0.01,
+    boundary: PadMode = "constant",
+    crop_filter: bool = True,
+    f: float = 1.0,
+) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
     r"""
     Incremental Minimum Output Sum of Squared Errors (iMOSSE) filter.
 
@@ -170,8 +196,8 @@ def imosse(A, B, n_ab, X, y, l=0.01, boundary="constant", crop_filter=True, f=1.
     ext_X = pad(X, ext_shape, boundary=boundary)
 
     # auto and cross spectral energy matrices
-    sXX = 0
-    sXY = 0
+    sXX: NDArray[Any] | int = 0
+    sXY: NDArray[Any] | int = 0
     # for each training image and desired response
     for ext_x in ext_X:
         # fft of extended image
@@ -184,22 +210,29 @@ def imosse(A, B, n_ab, X, y, l=0.01, boundary="constant", crop_filter=True, f=1.
     # combine old and new auto and cross spectral energy matrices
     sXY = nu_ab * A + nu_x * sXY
     sXX = nu_ab * B + nu_x * sXX
+    assert not isinstance(sXX, int) and not isinstance(sXY, int)  # X is not empty
     # compute desired correlation filter
     fft_ext_f = sXY / (sXX + l)
     # reshape extended filter to extended image shape
     fft_ext_f = fft_ext_f.reshape((k, ext_h, ext_w))
 
     # compute filter inverse fft
-    f = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
+    filt = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
 
     if crop_filter:
         # crop extended filter to match desired response shape
-        f = crop(f, y_shape)
+        filt = crop(filt, y_shape)
 
-    return f, sXY, sXX
+    return filt, sXY, sXX
 
 
-def mccf(X, y, l=0.01, boundary="constant", crop_filter=True):
+def mccf(
+    X: NDArray[Any],
+    y: NDArray[Any],
+    l: float = 0.01,
+    boundary: PadMode = "constant",
+    crop_filter: bool = True,
+) -> tuple[NDArray[Any], NDArray[Any], dia_matrix]:
     r"""
     Multi-Channel Correlation Filter (MCCF).
 
@@ -259,8 +292,8 @@ def mccf(X, y, l=0.01, boundary="constant", crop_filter=True):
     ext_X = pad(X, ext_shape, boundary=boundary)
 
     # auto and cross spectral energy matrices
-    sXX = 0
-    sXY = 0
+    sXX: dia_matrix | int = 0
+    sXY: NDArray[Any] | int = 0
     # for each training image and desired response
     for ext_x in ext_X:
         # fft of extended image
@@ -279,21 +312,32 @@ def mccf(X, y, l=0.01, boundary="constant", crop_filter=True):
 
     # solve ext_d independent k x k linear systems (with regularization)
     # to obtain desired extended multi-channel correlation filter
+    assert not isinstance(sXX, int) and not isinstance(sXY, int)  # X is not empty
     fft_ext_f = spsolve(sXX + l * speye(sXX.shape[-1]), sXY)
     # reshape extended filter to extended image shape
     fft_ext_f = fft_ext_f.reshape((k, ext_h, ext_w))
 
     # compute filter inverse fft
-    f = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
+    filt = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
 
     if crop_filter:
         # crop extended filter to match desired response shape
-        f = crop(f, y_shape)
+        filt = crop(filt, y_shape)
 
-    return f, sXY, sXX
+    return filt, sXY, sXX
 
 
-def imccf(A, B, n_ab, X, y, l=0.01, boundary="constant", crop_filter=True, f=1.0):
+def imccf(
+    A: NDArray[Any],
+    B: dia_matrix,
+    n_ab: float,
+    X: NDArray[Any],
+    y: NDArray[Any],
+    l: float = 0.01,
+    boundary: PadMode = "constant",
+    crop_filter: bool = True,
+    f: float = 1.0,
+) -> tuple[NDArray[Any], NDArray[Any], dia_matrix]:
     r"""
     Incremental Multi-Channel Correlation Filter (MCCF)
 
@@ -378,8 +422,8 @@ def imccf(A, B, n_ab, X, y, l=0.01, boundary="constant", crop_filter=True, f=1.0
     ext_X = pad(X, ext_shape, boundary=boundary)
 
     # auto and cross spectral energy matrices
-    sXX = 0
-    sXY = 0
+    sXX: dia_matrix | int = 0
+    sXY: NDArray[Any] | int = 0
     # for each training image and desired response
     for ext_x in ext_X:
         # fft of extended image
@@ -399,6 +443,7 @@ def imccf(A, B, n_ab, X, y, l=0.01, boundary="constant", crop_filter=True, f=1.0
     # combine old and new auto and cross spectral energy matrices
     sXY = nu_ab * A + nu_x * sXY
     sXX = nu_ab * B + nu_x * sXX
+    assert not isinstance(sXX, int) and not isinstance(sXY, int)  # X is not empty
     # solve ext_d independent k x k linear systems (with regularization)
     # to obtain desired extended multi-channel correlation filter
     fft_ext_f = spsolve(sXX + l * speye(sXX.shape[-1]), sXY)
@@ -406,9 +451,9 @@ def imccf(A, B, n_ab, X, y, l=0.01, boundary="constant", crop_filter=True, f=1.0
     fft_ext_f = fft_ext_f.reshape((k, ext_h, ext_w))
 
     # compute filter inverse fft
-    f = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
+    filt = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
     if crop_filter:
         # crop extended filter to match desired response shape
-        f = crop(f, y_shape)
+        filt = crop(filt, y_shape)
 
-    return f, sXY, sXX
+    return filt, sXY, sXX

@@ -1,10 +1,21 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING, TypeVar
+
 import itertools
 import os
 import numpy as np
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator, Sequence
+    from numpy.typing import NDArray
+    from pathlib import Path
 
-def batch(iterable, n):
+
+T = TypeVar("T")
+
+
+def batch(iterable: Iterable[T], n: int) -> Iterator[tuple[T, ...]]:
     it = iter(iterable)
     while True:
         chunk = tuple(itertools.islice(it, n))
@@ -13,7 +24,7 @@ def batch(iterable, n):
         yield chunk
 
 
-def build_grid(shape):
+def build_grid(shape: Sequence[int] | NDArray[Any]) -> NDArray[Any]:
     r""" """
     shape = np.asarray(shape)
     half_shape = np.floor(shape / 2)
@@ -33,7 +44,7 @@ class MenpoFitCostsWarning(Warning):
     pass
 
 
-def menpofit_src_dir_path():
+def menpofit_src_dir_path() -> Path:
     r"""The path to the top of the menpofit Python package.
 
     Useful for locating where the data folder is stored.

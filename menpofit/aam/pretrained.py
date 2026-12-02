@@ -1,7 +1,14 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from menpofit.io import load_fitter
 
+if TYPE_CHECKING:
+    from menpofit.io import PickleWrappedFitter
 
-def load_balanced_frontal_face_fitter():
+
+def load_balanced_frontal_face_fitter() -> PickleWrappedFitter:
     r"""
     Loads a frontal face patch-based AAM fitter that is a good compromise
     between model size, fitting time and fitting performance. The model returns
@@ -46,8 +53,8 @@ def load_balanced_frontal_face_fitter():
 
     Returns
     -------
-    fitter : :map:`LucasKanadeAAMFitter`
-        A pre-trained :map:`LucasKanadeAAMFitter` based on a :map:`PatchAAM`
+    fitter : :map:`PickleWrappedFitter`
+        A pre-trained :map:`LucasKanadeAAMFitter`, wrapped, based on a :map:`PatchAAM`
         that performs facial landmark localization returning 68 points (iBUG68).
     """
     return load_fitter("balanced_frontal_face_aam")
