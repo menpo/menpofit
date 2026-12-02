@@ -97,8 +97,12 @@ fit was an ``AttributeError``), and now uses ``menpo.feature.normalize_norm``; `
 (a ``TypeError``); and a plain ``int`` ``sampling`` (the sub-sampling step) was refused by ``check_sampling`` and,
 given to an AAM interface directly, selected the single pixel with that index instead of every n-th pixel.
 
+The package ships ``py.typed`` (`#144`_): mypy and other type checkers use its annotations in the code that
+uses it.
+
 Github Pull Requests
 ....................
+- `#144`_ Ship ``py.typed``, so that type checkers use the annotations (@patricksnape)
 - `#142`_ Annotate every function and check the types in CI (@patricksnape)
 - `#143`_ Fix nine bugs found while typing (@patricksnape)
 - `#135`_ Fitters work on their own truncated copy of the model; use menpo's _inplace names (@patricksnape)
@@ -111,4 +115,5 @@ Github Pull Requests
 .. _#137: https://github.com/menpo/menpofit/pull/137
 .. _#138: https://github.com/menpo/menpofit/pull/138
 .. _#143: https://github.com/menpo/menpofit/pull/143
+.. _#144: https://github.com/menpo/menpofit/pull/144
 .. _#142: https://github.com/menpo/menpofit/pull/142
