@@ -182,6 +182,8 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
         scales = checks.check_scales(scales)
         n_scales = len(scales)
         patch_features = checks.check_callable(patch_features, n_scales)
+        if sd_algorithm_cls is None:
+            raise ValueError("'sd_algorithm_cls' must be provided.")
         sd_algorithm_cls = checks.check_callable(sd_algorithm_cls, n_scales)
         holistic_features = checks.check_callable(holistic_features, n_scales)
         patch_shape = checks.check_patch_shape(patch_shape, n_scales)
