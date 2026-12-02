@@ -399,7 +399,7 @@ class ATM(object):
         template = self.warped_templates[scale_index]
 
         shape_instance = sm.instance(shape_weights, normalized_weights=True)
-        return self._instance(shape_instance, template)
+        return self._instance(shape_instance, template, scale_index)
 
     def random_instance(self, scale_index=-1):
         r"""
@@ -422,9 +422,9 @@ class ATM(object):
         shape_weights = np.random.randn(sm.n_components)
         shape_instance = sm.instance(shape_weights, normalized_weights=True)
 
-        return self._instance(shape_instance, template)
+        return self._instance(shape_instance, template, scale_index)
 
-    def _instance(self, shape_instance, template):
+    def _instance(self, shape_instance, template, scale_index=-1):
         landmarks = template.landmarks["source"]
 
         reference_frame = build_reference_frame(shape_instance)
@@ -575,11 +575,11 @@ class MaskedATM(ATM):
     def _str_title(self):
         return "Masked Active Template Model"
 
-    def _instance(self, shape_instance, template):
+    def _instance(self, shape_instance, template, scale_index=-1):
         landmarks = template.landmarks["source"]
 
         reference_frame = build_patch_reference_frame(
-            shape_instance, patch_shape=self.patch_shape
+            shape_instance, patch_shape=self.patch_shape[scale_index]
         )
 
         transform = self.transform(reference_frame.landmarks["source"], landmarks)
@@ -720,7 +720,7 @@ class LinearATM(ATM):
         )
 
     # TODO: implement me!
-    def _instance(self, shape_instance, template):
+    def _instance(self, shape_instance, template, scale_index=-1):
         raise NotImplementedError()
 
     def build_fitter_interfaces(self, sampling):
@@ -886,7 +886,7 @@ class LinearMaskedATM(ATM):
         )
 
     # TODO: implement me!
-    def _instance(self, shape_instance, template):
+    def _instance(self, shape_instance, template, scale_index=-1):
         raise NotImplementedError()
 
     def build_fitter_interfaces(self, sampling):
@@ -1030,7 +1030,7 @@ class PatchATM(ATM):
             verbose=verbose,
         )
 
-    def _instance(self, shape_instance, template):
+    def _instance(self, shape_instance, template, scale_index=-1):
         return shape_instance, template
 
     def build_fitter_interfaces(self, sampling):

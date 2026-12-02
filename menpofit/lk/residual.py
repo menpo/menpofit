@@ -4,7 +4,7 @@ import numpy as np
 from numpy.fft import fftn, ifftn, fft2
 import scipy.linalg
 
-from menpo.feature import gradient
+from menpo.feature import gradient, normalize_norm
 
 
 # TODO: Do we want residuals to support masked templates?
@@ -494,9 +494,7 @@ class ECC(Residual):
     def _normalise_images(self, image):
         # TODO: do we need to copy the image?
         # TODO: is this supposed to be per channel normalization?
-        norm_image = image.copy()
-        norm_image.normalize_norm_inplace()
-        return norm_image
+        return normalize_norm(image)
 
     def steepest_descent_images(self, image, dW_dp, forward=None):
         r"""

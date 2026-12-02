@@ -351,7 +351,10 @@ def check_sampling(sampling, n_scales):
         containing 1 or {n_scales} elements or None
     """
     if isinstance(sampling, (list, tuple)) and np.all(
-        [isinstance(s, (np.ndarray, np.int64)) or sampling is None for s in sampling]
+        [
+            isinstance(s, (np.ndarray, int, np.integer)) or sampling is None
+            for s in sampling
+        ]
     ):
         if len(sampling) == 1:
             return sampling * n_scales
@@ -363,7 +366,7 @@ def check_sampling(sampling, n_scales):
                     n_scales
                 )
             )
-    elif isinstance(sampling, (np.ndarray, np.int64)) or sampling is None:
+    elif isinstance(sampling, (np.ndarray, int, np.integer)) or sampling is None:
         return [sampling] * n_scales
     else:
         raise ValueError(

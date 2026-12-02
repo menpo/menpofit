@@ -83,11 +83,16 @@ Python 3.10) instead of its ``ValueError``; ``ConvolutionBasedExpertEnsemble.n_s
 "the truth value of an array is ambiguous" for an array of offsets; ``ModelDrivenTransform`` (and
 ``OrthoMDTransform``) with ``source=None`` gave ``None`` to the transform instead of the mean of the model,
 as documented; and ``SupervisedDescentFitter`` with its default ``sd_algorithm_cls=None`` raised a
-``TypeError`` from ``check_callable``: it is now a ``ValueError`` that names the argument.
+``TypeError`` from ``check_callable``: it is now a ``ValueError`` that names the argument. Also: the ``ECC``
+residual of the Lucas-Kanade fitters called ``Image.normalize_norm_inplace``, which menpo no longer has (every ECC
+fit was an ``AttributeError``), and now uses ``menpo.feature.normalize_norm``; ``MaskedATM.instance`` and
+``random_instance`` gave the patch shapes of all the scales to the reference frame, not the one of the scale
+(a ``TypeError``); and a plain ``int`` ``sampling`` (the sub-sampling step) was refused by ``check_sampling`` and,
+given to an AAM interface directly, selected the single pixel with that index instead of every n-th pixel.
 
 Github Pull Requests
 ....................
-- `#143`_ Fix five bugs found while typing (@patricksnape)
+- `#143`_ Fix nine bugs found while typing (@patricksnape)
 - `#135`_ Fitters work on their own truncated copy of the model; use menpo's _inplace names (@patricksnape)
 - `#136`_ Docs: an example of how to build and fit every model, run by the tests (@patricksnape)
 - `#137`_ DlibERT: build the points of a dlib detection from a list (@patricksnape)
