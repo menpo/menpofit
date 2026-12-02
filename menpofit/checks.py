@@ -1,6 +1,6 @@
 import copy
 import warnings
-import collections
+import collections.abc as collections_abc
 from functools import partial
 import numpy as np
 
@@ -154,7 +154,7 @@ def check_multi_scale_param(n_scales, types, param_name, param):
     # Could be a single value - or we have an error
     if isinstance(param, types):
         return [param] * n_scales
-    elif not isinstance(param, collections.Iterable):
+    elif not isinstance(param, collections_abc.Iterable):
         raise ValueError(error_msg)
 
     # Must be an iterable object
