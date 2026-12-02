@@ -39,6 +39,9 @@ dev = ["pytest>=8", "pytest-mock>=3", "ruff", "mypy", "scipy-stubs", "pandas-stu
 [tool.setuptools.packages.find]
 include = ["menpofit*"]
 
+[tool.setuptools.package-data]
+menpofit = ["py.typed"]
+
 [tool.setuptools_scm]
 # The version comes from the vX.Y.Z git tag; the generated file replaces the old vendored miniver.
 version_file = "menpofit/_version.py"
