@@ -42,6 +42,8 @@ class ModelDrivenTransform(
         # Assign attributes
         self.pdm = model
         self._cached_points, self.dW_dl = None, None
+        if source is None:
+            source = self.pdm.model.mean()
         self.transform = transform_cls(source, self.target)
 
     @property

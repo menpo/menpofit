@@ -76,8 +76,18 @@ Fixes:
 - ``DlibERT`` could not be trained with NumPy 1.16 or newer: the points of a dlib detection
   were passed to ``np.vstack`` as a generator (`#137`_).
 
+**Bugs fixed** (`#143`_). ``mean_pupil_68_error`` and ``mean_pupil_49_error`` raised a ``TypeError``
+(they passed ``include_mapping`` to the labellers, which take ``return_mapping``);
+``check_multi_scale_param`` raised an ``AttributeError`` (``collections.Iterable`` is gone since
+Python 3.10) instead of its ``ValueError``; ``ConvolutionBasedExpertEnsemble.n_sample_offsets`` raised
+"the truth value of an array is ambiguous" for an array of offsets; ``ModelDrivenTransform`` (and
+``OrthoMDTransform``) with ``source=None`` gave ``None`` to the transform instead of the mean of the model,
+as documented; and ``SupervisedDescentFitter`` with its default ``sd_algorithm_cls=None`` raised a
+``TypeError`` from ``check_callable``: it is now a ``ValueError`` that names the argument.
+
 Github Pull Requests
 ....................
+- `#143`_ Fix five bugs found while typing (@patricksnape)
 - `#135`_ Fitters work on their own truncated copy of the model; use menpo's _inplace names (@patricksnape)
 - `#136`_ Docs: an example of how to build and fit every model, run by the tests (@patricksnape)
 - `#137`_ DlibERT: build the points of a dlib detection from a list (@patricksnape)
@@ -87,3 +97,4 @@ Github Pull Requests
 .. _#136: https://github.com/menpo/menpofit/pull/136
 .. _#137: https://github.com/menpo/menpofit/pull/137
 .. _#138: https://github.com/menpo/menpofit/pull/138
+.. _#143: https://github.com/menpo/menpofit/pull/143
