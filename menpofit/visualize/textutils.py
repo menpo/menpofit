@@ -1,20 +1,30 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, TypeVar
+
 from collections import OrderedDict
 import numpy as np
 
 from menpo.visualize import print_progress as menpo_print_progress
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+    import pandas as pd
+
+T = TypeVar("T")
+
 
 def print_progress(
-    iterable,
-    prefix="",
-    n_items=None,
-    offset=0,
-    show_bar=True,
-    show_count=True,
-    show_eta=True,
-    end_with_newline=True,
-    verbose=True,
-):
+    iterable: Iterable[T],
+    prefix: str = "",
+    n_items: int | None = None,
+    offset: int = 0,
+    show_bar: bool = True,
+    show_count: bool = True,
+    show_eta: bool = True,
+    end_with_newline: bool = True,
+    verbose: bool = True,
+) -> Iterator[T]:
     r"""
     Print the remaining time needed to compute over an iterable.
 
@@ -97,16 +107,16 @@ def print_progress(
 
 
 def statistics_table(
-    errors,
-    method_names,
-    auc_max_error,
-    auc_error_step,
-    auc_min_error=0.0,
-    stats_types=None,
-    stats_names=None,
-    sort_by=None,
-    precision=4,
-):
+    errors: list[list[float]],
+    method_names: list[str],
+    auc_max_error: float,
+    auc_error_step: float,
+    auc_min_error: float = 0.0,
+    stats_types: list[str] | None = None,
+    stats_names: list[str] | None = None,
+    sort_by: str | None = None,
+    precision: int = 4,
+) -> pd.DataFrame:
     r"""
     Function that generates a table with statistical measures on the fitting
     results of various methods using pandas. It supports multiple types of

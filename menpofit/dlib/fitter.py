@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 from functools import partial
 import warnings
 import dlib
@@ -23,6 +26,14 @@ from menpofit.builder import (
 from menpofit.result import Result
 
 from .algorithm import DlibAlgorithm
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpo.shape.graph import PointDirectedGraph
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.result import MultiScaleNonParametricIterativeResult
+    from collections.abc import Callable
 
 
 class DlibERT(MultiScaleNonParametricFitter):
@@ -135,25 +146,27 @@ class DlibERT(MultiScaleNonParametricFitter):
 
     def __init__(
         self,
-        images,
-        group=None,
-        bounding_box_group_glob=None,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        n_perturbations=30,
-        n_dlib_perturbations=1,
-        perturb_from_gt_bounding_box=noisy_shape_from_bounding_box,
-        n_iterations=10,
-        feature_padding=0,
-        n_pixel_pairs=400,
-        distance_prior_weighting=0.1,
-        regularisation_weight=0.1,
-        n_split_tests=20,
-        n_trees=500,
-        n_tree_levels=5,
-        verbose=False,
-    ):
+        images: Sequence[Any],
+        group: str | None = None,
+        bounding_box_group_glob: str | None = None,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: Sequence[Any] = (0.5, 1.0),
+        n_perturbations: int = 30,
+        n_dlib_perturbations: int = 1,
+        perturb_from_gt_bounding_box: Callable[
+            ..., PointCloud
+        ] = noisy_shape_from_bounding_box,
+        n_iterations: int = 10,
+        feature_padding: int = 0,
+        n_pixel_pairs: int = 400,
+        distance_prior_weighting: float = 0.1,
+        regularisation_weight: float = 0.1,
+        n_split_tests: int = 20,
+        n_trees: int = 500,
+        n_tree_levels: int = 5,
+        verbose: bool = False,
+    ) -> None:
         checks.check_diagonal(diagonal)
         scales = checks.check_scales(scales)
         n_scales = len(scales)
@@ -204,63 +217,69 @@ class DlibERT(MultiScaleNonParametricFitter):
 
     def _setup_dlib_options(
         self,
-        feature_padding,
-        n_pixel_pairs,
-        distance_prior_weighting,
-        regularisation_weight,
-        n_split_tests,
-        n_trees,
-        n_dlib_perturbations,
-        n_tree_levels,
-    ):
+        feature_padding: float | Sequence[float],
+        n_pixel_pairs: float | Sequence[float],
+        distance_prior_weighting: float | Sequence[float],
+        regularisation_weight: float | Sequence[float],
+        n_split_tests: float | Sequence[float],
+        n_trees: float | Sequence[float],
+        n_dlib_perturbations: float | Sequence[float],
+        n_tree_levels: float | Sequence[float],
+    ) -> None:
         check_int = partial(checks.check_multi_scale_param, self.n_scales, (int,))
         check_float = partial(checks.check_multi_scale_param, self.n_scales, (float,))
-        feature_padding = check_int("feature_padding", feature_padding)
-        n_pixel_pairs = check_int("n_pixel_pairs", n_pixel_pairs)
-        distance_prior_weighting = check_float(
+        feature_padding_list = check_int("feature_padding", feature_padding)
+        n_pixel_pairs_list = check_int("n_pixel_pairs", n_pixel_pairs)
+        distance_prior_weighting_list = check_float(
             "distance_prior_weighting", distance_prior_weighting
         )
-        regularisation_weight = check_float(
+        regularisation_weight_list = check_float(
             "regularisation_weight", regularisation_weight
         )
-        n_split_tests = check_int("n_split_tests", n_split_tests)
-        n_trees = check_int("n_trees", n_trees)
-        n_dlib_perturbations = check_int("n_dlib_perturbations", n_dlib_perturbations)
-        n_tree_levels = check_int("n_tree_levels", n_tree_levels)
-        self._dlib_options_templates = []
+        n_split_tests_list = check_int("n_split_tests", n_split_tests)
+        n_trees_list = check_int("n_trees", n_trees)
+        n_dlib_perturbations_list = check_int(
+            "n_dlib_perturbations", n_dlib_perturbations
+        )
+        n_tree_levels_list = check_int("n_tree_levels", n_tree_levels)
+        self._dlib_options_templates: list[Any] = []
         for j in range(self.n_scales):
             new_opts = dlib.shape_predictor_training_options()
 
             # Size of region within which to sample features for the feature
             # pool, e.g a padding of 0.5 would cause the algorithm to sample
             # pixels from a box that was 2x2 pixels
-            new_opts.feature_pool_region_padding = feature_padding[j]
+            new_opts.feature_pool_region_padding = feature_padding_list[j]
             # P parameter from Kazemi paper
-            new_opts.feature_pool_size = n_pixel_pairs[j]
+            new_opts.feature_pool_size = n_pixel_pairs_list[j]
             # Controls how tight the feature sampling should be. Lower values
             # enforce closer features. Opposite of explanation from Kazemi
             # paper, lambda
-            new_opts.lambda_param = distance_prior_weighting[j]
+            new_opts.lambda_param = distance_prior_weighting_list[j]
             # Boosting regularization parameter - nu from Kazemi paper, larger
             # values may cause overfitting but improve performance on training
             # data
-            new_opts.nu = regularisation_weight[j]
+            new_opts.nu = regularisation_weight_list[j]
             # S from Kazemi paper - Number of split features at each node to
             # sample. The one that gives the best split is chosen.
-            new_opts.num_test_splits = n_split_tests[j]
+            new_opts.num_test_splits = n_split_tests_list[j]
             # K from Kazemi paper - number of weak regressors
-            new_opts.num_trees_per_cascade_level = n_trees[j]
+            new_opts.num_trees_per_cascade_level = n_trees_list[j]
             # R from Kazemi paper - amount of times other shapes are sampled
             # as example initialisations
-            new_opts.oversampling_amount = n_dlib_perturbations[j]
+            new_opts.oversampling_amount = n_dlib_perturbations_list[j]
             # F from Kazemi paper - number of levels in the tree (depth of tree)
-            new_opts.tree_depth = n_tree_levels[j]
+            new_opts.tree_depth = n_tree_levels_list[j]
 
             self._dlib_options_templates.append(new_opts)
 
     def _train(
-        self, original_images, group=None, bounding_box_group_glob=None, verbose=False
-    ):
+        self,
+        original_images: Sequence[Any],
+        group: str | None = None,
+        bounding_box_group_glob: str | None = None,
+        verbose: bool = False,
+    ) -> None:
         # Dlib does not support incremental builds, so we must be passed a list
         if not isinstance(original_images, list):
             original_images = list(original_images)
@@ -283,6 +302,7 @@ class DlibERT(MultiScaleNonParametricFitter):
 
         # Rescale images wrt the scale factor between the existing
         # reference_shape and their ground truth (group) bboxes
+        assert self.reference_shape is not None  # set above
         images = rescale_images_to_reference_shape(
             original_images, "__gt_bb", self.reference_shape, verbose=verbose
         )
@@ -312,7 +332,7 @@ class DlibERT(MultiScaleNonParametricFitter):
                 else:
                     scale_prefix = "  - "
             else:
-                scale_prefix = None
+                scale_prefix = ""
 
             # Rescale images according to scales. Note that scale_images is smart
             # enough in order not to rescale the images if the current scale
@@ -373,7 +393,12 @@ class DlibERT(MultiScaleNonParametricFitter):
                         c_key = "__ert_current_bbox_{}".format(k)
                         images[jj].landmarks[c_key] = scale_transforms[jj].apply(bbox)
 
-    def fit_from_shape(self, image, initial_shape, gt_shape=None):
+    def fit_from_shape(  # type: ignore[override]  # dlib cannot start from a shape: no max_iters / return_costs
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+    ) -> MultiScaleNonParametricIterativeResult:
         r"""
         Fits the model to an image. Note that it is not possible to
         initialise the fitting process from a shape. Thus, this method raises a
@@ -404,7 +429,12 @@ class DlibERT(MultiScaleNonParametricFitter):
         tightest_bb = initial_shape.bounding_box()
         return self.fit_from_bb(image, tightest_bb, gt_shape=gt_shape)
 
-    def fit_from_bb(self, image, bounding_box, gt_shape=None):
+    def fit_from_bb(  # type: ignore[override]  # dlib cannot take max_iters / return_costs
+        self,
+        image: Image,
+        bounding_box: PointDirectedGraph,
+        gt_shape: PointCloud | None = None,
+    ) -> MultiScaleNonParametricIterativeResult:
         r"""
         Fits the model to an image given an initial bounding box.
 
@@ -459,10 +489,11 @@ class DlibERT(MultiScaleNonParametricFitter):
             gt_shape=gt_shape,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         if self.diagonal is not None:
             diagonal = self.diagonal
         else:
+            assert self.reference_shape is not None  # set by training
             y, x = self.reference_shape.range()
             diagonal = np.sqrt(x**2 + y**2)
 
@@ -495,9 +526,9 @@ class DlibERT(MultiScaleNonParametricFitter):
                     * self.n_perturbations,
                 )
             )
-        scales_info = "\n".join(scales_info)
+        scales_info_text = "\n".join(scales_info)
 
-        is_custom_perturb_func = (
+        is_custom_perturb_func: bool | str = (
             self._perturb_from_gt_bounding_box != noisy_shape_from_bounding_box
         )
         if is_custom_perturb_func:
@@ -517,7 +548,7 @@ class DlibERT(MultiScaleNonParametricFitter):
             n_perturbations=self.n_perturbations,
             is_custom_perturb_func=is_custom_perturb_func,
             scales=self.scales,
-            scales_info=scales_info,
+            scales_info=scales_info_text,
         )
         return cls_str
 
@@ -533,7 +564,7 @@ class DlibWrapper(object):
         Path to the pre-trained model.
     """
 
-    def __init__(self, model):
+    def __init__(self, model: str | Path | Any) -> None:  # or a dlib.shape_predictor
         if isinstance(model, (str, Path)):
             m_path = Path(model)
             if not Path(m_path).exists():
@@ -548,7 +579,12 @@ class DlibWrapper(object):
         self.algorithm.dlib_model = model
         self.scales = [1]
 
-    def fit_from_shape(self, image, initial_shape, gt_shape=None):
+    def fit_from_shape(
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+    ) -> Result:
         r"""
         Fits the model to an image. Note that it is not possible to
         initialise the fitting process from a shape. Thus, this method raises a
@@ -579,7 +615,12 @@ class DlibWrapper(object):
         tightest_bb = initial_shape.bounding_box()
         return self.fit_from_bb(image, tightest_bb, gt_shape=gt_shape)
 
-    def fit_from_bb(self, image, bounding_box, gt_shape=None):
+    def fit_from_bb(
+        self,
+        image: Image,
+        bounding_box: PointDirectedGraph,
+        gt_shape: PointCloud | None = None,
+    ) -> Result:
         r"""
         Fits the model to an image given an initial bounding box.
 
@@ -608,5 +649,5 @@ class DlibWrapper(object):
             gt_shape=gt_shape,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Pre-trained DLib Ensemble of Regression Trees model"

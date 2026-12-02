@@ -1,24 +1,50 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 
-try:
-    import collections.abc as collections_abc
-except ImportError:
-    import collections as collections_abc
+import collections.abc as collections_abc
 from menpo.image import Image
 
 from menpofit.visualize import view_image_multiple_landmarks
 from menpofit.error import euclidean_bb_normalised_error
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from numpy.typing import NDArray
+    from menpo.shape.pointcloud import PointCloud
+    from menpo.transform.homogeneous.affine import Affine
+    from menpo.transform.homogeneous.scale import NonUniformScale, UniformScale
+    from menpo.visualize.base import Renderer
+    from menpo.visualize.viewmatplotlib import MatplotlibRenderer
+    from menpo.visualize.types import (
+        Colours,
+        FigureId,
+        FigureSize,
+        FontName,
+        FontStyle,
+        FontWeight,
+        Limits,
+        LineStyle,
+        MarkerStyle,
+        Ticks,
+    )
 
-def _rescale_shapes_to_reference(shapes, affine_transform, scale_transform):
-    rescaled_shapes = []
+
+def _rescale_shapes_to_reference(
+    shapes: Sequence[PointCloud],
+    affine_transform: Affine,
+    scale_transform: NonUniformScale | UniformScale,
+) -> list[PointCloud]:
+    rescaled_shapes: list[PointCloud] = []
     for shape in shapes:
         shape = scale_transform.apply(shape)
         rescaled_shapes.append(affine_transform.apply(shape))
     return rescaled_shapes
 
 
-def _parse_iters(iters, n_shapes):
+def _parse_iters(iters: int | list[int] | None, n_shapes: int) -> list[int]:
     if not (iters is None or isinstance(iters, int) or isinstance(iters, list)):
         raise ValueError("iters must be either int or list or None")
     if iters is None:
@@ -28,9 +54,9 @@ def _parse_iters(iters, n_shapes):
     return iters
 
 
-def _get_scale_of_iter(iter_i, reconstruction_indices):
+def _get_scale_of_iter(iter_i: int, reconstruction_indices: Sequence[int]) -> int:
     ids = np.array(reconstruction_indices)
-    return np.nonzero(iter_i >= ids)[0][-1]
+    return int(np.nonzero(iter_i >= ids)[0][-1])
 
 
 class Result(object):
@@ -56,17 +82,23 @@ class Result(object):
         ground truth shape is assigned.
     """
 
-    def __init__(self, final_shape, image=None, initial_shape=None, gt_shape=None):
+    def __init__(
+        self,
+        final_shape: PointCloud,
+        image: Image | None = None,
+        initial_shape: PointCloud | None = None,
+        gt_shape: PointCloud | None = None,
+    ) -> None:
         self._final_shape = final_shape
         self._initial_shape = initial_shape
         self._gt_shape = gt_shape
         # If image is provided, create a copy
-        self._image = None
+        self._image: Image | None = None
         if image is not None:
             self._image = Image(image.pixels)
 
     @property
-    def is_iterative(self):
+    def is_iterative(self) -> bool:
         r"""
         Flag whether the object is an iterative fitting result.
 
@@ -75,7 +107,7 @@ class Result(object):
         return False
 
     @property
-    def final_shape(self):
+    def final_shape(self) -> PointCloud:
         r"""
         Returns the final shape of the fitting process.
 
@@ -84,7 +116,7 @@ class Result(object):
         return self._final_shape
 
     @property
-    def initial_shape(self):
+    def initial_shape(self) -> PointCloud | None:
         r"""
         Returns the initial shape that was provided to the fitting method to
         initialise the fitting process. In case the initial shape does not
@@ -95,7 +127,7 @@ class Result(object):
         return self._initial_shape
 
     @property
-    def gt_shape(self):
+    def gt_shape(self) -> PointCloud | None:
         r"""
         Returns the ground truth shape associated with the image. In case there
         is not an attached ground truth shape, then ``None`` is returned.
@@ -105,7 +137,7 @@ class Result(object):
         return self._gt_shape
 
     @property
-    def image(self):
+    def image(self) -> Image | None:
         r"""
         Returns the image that the fitting was applied on, if it was provided.
         Otherwise, it returns ``None``.
@@ -114,7 +146,9 @@ class Result(object):
         """
         return self._image
 
-    def final_error(self, compute_error=None):
+    def final_error(
+        self, compute_error: Callable[[PointCloud, PointCloud], float] | None = None
+    ) -> float:
         r"""
         Returns the final error of the fitting process, if the ground truth
         shape exists. This is the error computed based on the `final_shape`.
@@ -146,7 +180,9 @@ class Result(object):
                 "final error cannot be computed"
             )
 
-    def initial_error(self, compute_error=None):
+    def initial_error(
+        self, compute_error: Callable[[PointCloud, PointCloud], float] | None = None
+    ) -> float:
         r"""
         Returns the initial error of the fitting process, if the ground truth
         shape and initial shape exist. This is the error computed based on the
@@ -189,70 +225,70 @@ class Result(object):
 
     def view(
         self,
-        figure_id=None,
-        new_figure=False,
-        render_image=True,
-        render_final_shape=True,
-        render_initial_shape=False,
-        render_gt_shape=False,
-        subplots_enabled=True,
-        channels=None,
-        interpolation="bilinear",
-        cmap_name=None,
-        alpha=1.0,
-        masked=True,
-        final_marker_face_colour="r",
-        final_marker_edge_colour="k",
-        final_line_colour="r",
-        initial_marker_face_colour="b",
-        initial_marker_edge_colour="k",
-        initial_line_colour="b",
-        gt_marker_face_colour="y",
-        gt_marker_edge_colour="k",
-        gt_line_colour="y",
-        render_lines=True,
-        line_style="-",
-        line_width=2,
-        render_markers=True,
-        marker_style="o",
-        marker_size=4,
-        marker_edge_width=1.0,
-        render_numbering=False,
-        numbers_horizontal_align="center",
-        numbers_vertical_align="bottom",
-        numbers_font_name="sans-serif",
-        numbers_font_size=10,
-        numbers_font_style="normal",
-        numbers_font_weight="normal",
-        numbers_font_colour="k",
-        render_legend=True,
-        legend_title="",
-        legend_font_name="sans-serif",
-        legend_font_style="normal",
-        legend_font_size=10,
-        legend_font_weight="normal",
-        legend_marker_scale=None,
-        legend_location=2,
-        legend_bbox_to_anchor=(1.05, 1.0),
-        legend_border_axes_pad=None,
-        legend_n_columns=1,
-        legend_horizontal_spacing=None,
-        legend_vertical_spacing=None,
-        legend_border=True,
-        legend_border_padding=None,
-        legend_shadow=False,
-        legend_rounded_corners=False,
-        render_axes=False,
-        axes_font_name="sans-serif",
-        axes_font_size=10,
-        axes_font_style="normal",
-        axes_font_weight="normal",
-        axes_x_limits=None,
-        axes_y_limits=None,
-        axes_x_ticks=None,
-        axes_y_ticks=None,
-        figure_size=(7, 7),
-    ):
+        figure_id: FigureId | None = None,
+        new_figure: bool = False,
+        render_image: bool = True,
+        render_final_shape: bool = True,
+        render_initial_shape: bool = False,
+        render_gt_shape: bool = False,
+        subplots_enabled: bool = True,
+        channels: int | Sequence[int] | str | None = None,
+        interpolation: str = "bilinear",
+        cmap_name: str | None = None,
+        alpha: float = 1.0,
+        masked: bool = True,
+        final_marker_face_colour: Colours | None = "r",
+        final_marker_edge_colour: Colours | None = "k",
+        final_line_colour: Colours | None = "r",
+        initial_marker_face_colour: Colours | None = "b",
+        initial_marker_edge_colour: Colours | None = "k",
+        initial_line_colour: Colours | None = "b",
+        gt_marker_face_colour: Colours | None = "y",
+        gt_marker_edge_colour: Colours | None = "k",
+        gt_line_colour: Colours | None = "y",
+        render_lines: bool = True,
+        line_style: LineStyle = "-",
+        line_width: float = 2,
+        render_markers: bool = True,
+        marker_style: MarkerStyle = "o",
+        marker_size: float = 4,
+        marker_edge_width: float = 1.0,
+        render_numbering: bool = False,
+        numbers_horizontal_align: str = "center",
+        numbers_vertical_align: str = "bottom",
+        numbers_font_name: FontName = "sans-serif",
+        numbers_font_size: float = 10,
+        numbers_font_style: FontStyle = "normal",
+        numbers_font_weight: FontWeight = "normal",
+        numbers_font_colour: Colours | None = "k",
+        render_legend: bool = True,
+        legend_title: str = "",
+        legend_font_name: FontName = "sans-serif",
+        legend_font_style: FontStyle = "normal",
+        legend_font_size: float = 10,
+        legend_font_weight: FontWeight = "normal",
+        legend_marker_scale: float | None = None,
+        legend_location: int | str = 2,
+        legend_bbox_to_anchor: tuple[float, float] = (1.05, 1.0),
+        legend_border_axes_pad: float | None = None,
+        legend_n_columns: int = 1,
+        legend_horizontal_spacing: float | None = None,
+        legend_vertical_spacing: float | None = None,
+        legend_border: bool = True,
+        legend_border_padding: float | None = None,
+        legend_shadow: bool = False,
+        legend_rounded_corners: bool = False,
+        render_axes: bool = False,
+        axes_font_name: FontName = "sans-serif",
+        axes_font_size: float = 10,
+        axes_font_style: FontStyle = "normal",
+        axes_font_weight: FontWeight = "normal",
+        axes_x_limits: Limits | None = None,
+        axes_y_limits: Limits | None = None,
+        axes_x_ticks: Ticks | None = None,
+        axes_y_ticks: Ticks | None = None,
+        figure_size: FigureSize = (7, 7),
+    ) -> MatplotlibRenderer:
         """
         Visualize the fitting result. The method renders the final fitted
         shape and optionally the initial shape, ground truth shape and the
@@ -542,11 +578,11 @@ class Result(object):
         else:
             image = Image(self.image.pixels)
         # Assign pointclouds to image
-        groups = []
-        face_colours = []
-        edge_colours = []
-        line_colours = []
-        subplots_titles = {}
+        groups: list[str] = []
+        face_colours: list[Colours | None] = []
+        edge_colours: list[Colours | None] = []
+        line_colours: list[Colours | None] = []
+        subplots_titles: dict[str, str] = {}
         if render_final_shape:
             image.landmarks["final"] = self.final_shape
             groups.append("final")
@@ -632,7 +668,7 @@ class Result(object):
             figure_size=figure_size,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         out = "Fitting result of {} landmark points.".format(self.final_shape.n_points)
         if self.gt_shape is not None:
             if self.initial_shape is not None:
@@ -676,8 +712,13 @@ class NonParametricIterativeResult(Result):
     """
 
     def __init__(
-        self, shapes, initial_shape=None, image=None, gt_shape=None, costs=None
-    ):
+        self,
+        shapes: Sequence[PointCloud],
+        initial_shape: PointCloud | None = None,
+        image: Image | None = None,
+        gt_shape: PointCloud | None = None,
+        costs: Sequence[float] | None = None,
+    ) -> None:
         super(NonParametricIterativeResult, self).__init__(
             final_shape=shapes[-1],
             image=image,
@@ -686,14 +727,14 @@ class NonParametricIterativeResult(Result):
         )
         self._n_iters = len(shapes)
         # If initial shape is provided, then add it in the beginning of shapes
-        self._shapes = shapes
+        self._shapes: list[PointCloud] = list(shapes)
         if self.initial_shape is not None:
             self._shapes = [self.initial_shape] + self._shapes
         # Add costs as property
-        self._costs = costs
+        self._costs: list[float] | None = None if costs is None else list(costs)
 
     @property
-    def is_iterative(self):
+    def is_iterative(self) -> bool:
         r"""
         Flag whether the object is an iterative fitting result.
 
@@ -702,7 +743,7 @@ class NonParametricIterativeResult(Result):
         return True
 
     @property
-    def shapes(self):
+    def shapes(self) -> list[PointCloud]:
         r"""
         Returns the `list` of shapes obtained at each iteration of the fitting
         process. The `list` includes the `initial_shape` (if it exists) and
@@ -713,7 +754,7 @@ class NonParametricIterativeResult(Result):
         return self._shapes
 
     @property
-    def n_iters(self):
+    def n_iters(self) -> int:
         r"""
         Returns the total number of iterations of the fitting process.
 
@@ -721,7 +762,12 @@ class NonParametricIterativeResult(Result):
         """
         return self._n_iters
 
-    def to_result(self, pass_image=True, pass_initial_shape=True, pass_gt_shape=True):
+    def to_result(
+        self,
+        pass_image: bool = True,
+        pass_initial_shape: bool = True,
+        pass_gt_shape: bool = True,
+    ) -> Result:
         r"""
         Returns a :map:`Result` instance of the object, i.e. a fitting result
         object that does not store the iterations. This can be useful for
@@ -758,7 +804,9 @@ class NonParametricIterativeResult(Result):
             gt_shape=gt_shape,
         )
 
-    def errors(self, compute_error=None):
+    def errors(
+        self, compute_error: Callable[[PointCloud, PointCloud], float] | None = None
+    ) -> list[float]:
         r"""
         Returns a list containing the error at each fitting iteration, if the
         ground truth shape exists.
@@ -792,33 +840,33 @@ class NonParametricIterativeResult(Result):
 
     def plot_errors(
         self,
-        compute_error=None,
-        figure_id=None,
-        new_figure=False,
-        render_lines=True,
-        line_colour="b",
-        line_style="-",
-        line_width=2,
-        render_markers=True,
-        marker_style="o",
-        marker_size=4,
-        marker_face_colour="b",
-        marker_edge_colour="k",
-        marker_edge_width=1.0,
-        render_axes=True,
-        axes_font_name="sans-serif",
-        axes_font_size=10,
-        axes_font_style="normal",
-        axes_font_weight="normal",
-        axes_x_limits=0.0,
-        axes_y_limits=None,
-        axes_x_ticks=None,
-        axes_y_ticks=None,
-        figure_size=(10, 6),
-        render_grid=True,
-        grid_line_style="--",
-        grid_line_width=0.5,
-    ):
+        compute_error: Callable[[PointCloud, PointCloud], float] | None = None,
+        figure_id: FigureId | None = None,
+        new_figure: bool = False,
+        render_lines: bool = True,
+        line_colour: Colours | None = "b",
+        line_style: str = "-",
+        line_width: float = 2,
+        render_markers: bool = True,
+        marker_style: str = "o",
+        marker_size: int = 4,
+        marker_face_colour: Colours | None = "b",
+        marker_edge_colour: Colours | None = "k",
+        marker_edge_width: float = 1.0,
+        render_axes: bool = True,
+        axes_font_name: str = "sans-serif",
+        axes_font_size: int = 10,
+        axes_font_style: str = "normal",
+        axes_font_weight: str = "normal",
+        axes_x_limits: Limits = 0.0,
+        axes_y_limits: Limits | None = None,
+        axes_x_ticks: Ticks | None = None,
+        axes_y_ticks: Ticks | None = None,
+        figure_size: FigureSize = (10, 6),
+        render_grid: bool = True,
+        grid_line_style: str = "--",
+        grid_line_width: float = 0.5,
+    ) -> Renderer:
         r"""
         Plot of the error evolution at each fitting iteration.
 
@@ -967,7 +1015,7 @@ class NonParametricIterativeResult(Result):
             grid_line_width=grid_line_width,
         )
 
-    def displacements(self):
+    def displacements(self) -> list[NDArray[Any]]:
         r"""
         A list containing the displacement between the shape of each iteration
         and the shape of the previous one.
@@ -979,7 +1027,7 @@ class NonParametricIterativeResult(Result):
             for s1, s2 in zip(self.shapes, self.shapes[1:])
         ]
 
-    def displacements_stats(self, stat_type="mean"):
+    def displacements_stats(self, stat_type: str = "mean") -> list[float]:
         r"""
         A list containing a statistical metric on the displacements between
         the shape of each iteration and the shape of the previous one.
@@ -1013,33 +1061,33 @@ class NonParametricIterativeResult(Result):
 
     def plot_displacements(
         self,
-        stat_type="mean",
-        figure_id=None,
-        new_figure=False,
-        render_lines=True,
-        line_colour="b",
-        line_style="-",
-        line_width=2,
-        render_markers=True,
-        marker_style="o",
-        marker_size=4,
-        marker_face_colour="b",
-        marker_edge_colour="k",
-        marker_edge_width=1.0,
-        render_axes=True,
-        axes_font_name="sans-serif",
-        axes_font_size=10,
-        axes_font_style="normal",
-        axes_font_weight="normal",
-        axes_x_limits=0.0,
-        axes_y_limits=None,
-        axes_x_ticks=None,
-        axes_y_ticks=None,
-        figure_size=(10, 6),
-        render_grid=True,
-        grid_line_style="--",
-        grid_line_width=0.5,
-    ):
+        stat_type: str = "mean",
+        figure_id: FigureId | None = None,
+        new_figure: bool = False,
+        render_lines: bool = True,
+        line_colour: Colours | None = "b",
+        line_style: str = "-",
+        line_width: float = 2,
+        render_markers: bool = True,
+        marker_style: str = "o",
+        marker_size: int = 4,
+        marker_face_colour: Colours | None = "b",
+        marker_edge_colour: Colours | None = "k",
+        marker_edge_width: float = 1.0,
+        render_axes: bool = True,
+        axes_font_name: str = "sans-serif",
+        axes_font_size: int = 10,
+        axes_font_style: str = "normal",
+        axes_font_weight: str = "normal",
+        axes_x_limits: Limits = 0.0,
+        axes_y_limits: Limits | None = None,
+        axes_x_ticks: Ticks | None = None,
+        axes_y_ticks: Ticks | None = None,
+        figure_size: FigureSize = (10, 6),
+        render_grid: bool = True,
+        grid_line_style: str = "--",
+        grid_line_width: float = 0.5,
+    ) -> Renderer:
         r"""
         Plot of a statistical metric of the displacement between the shape of
         each iteration and the shape of the previous one.
@@ -1205,7 +1253,7 @@ class NonParametricIterativeResult(Result):
         )
 
     @property
-    def costs(self):
+    def costs(self) -> list[float] | None:
         r"""
         Returns a `list` with the cost per iteration. It returns ``None`` if
         the costs are not computed.
@@ -1216,32 +1264,32 @@ class NonParametricIterativeResult(Result):
 
     def plot_costs(
         self,
-        figure_id=None,
-        new_figure=False,
-        render_lines=True,
-        line_colour="b",
-        line_style="-",
-        line_width=2,
-        render_markers=True,
-        marker_style="o",
-        marker_size=4,
-        marker_face_colour="b",
-        marker_edge_colour="k",
-        marker_edge_width=1.0,
-        render_axes=True,
-        axes_font_name="sans-serif",
-        axes_font_size=10,
-        axes_font_style="normal",
-        axes_font_weight="normal",
-        axes_x_limits=0.0,
-        axes_y_limits=None,
-        axes_x_ticks=None,
-        axes_y_ticks=None,
-        figure_size=(10, 6),
-        render_grid=True,
-        grid_line_style="--",
-        grid_line_width=0.5,
-    ):
+        figure_id: FigureId | None = None,
+        new_figure: bool = False,
+        render_lines: bool = True,
+        line_colour: Colours | None = "b",
+        line_style: str = "-",
+        line_width: float = 2,
+        render_markers: bool = True,
+        marker_style: MarkerStyle = "o",
+        marker_size: int = 4,
+        marker_face_colour: Colours | None = "b",
+        marker_edge_colour: Colours | None = "k",
+        marker_edge_width: float = 1.0,
+        render_axes: bool = True,
+        axes_font_name: FontName = "sans-serif",
+        axes_font_size: int = 10,
+        axes_font_style: str = "normal",
+        axes_font_weight: FontWeight = "normal",
+        axes_x_limits: Limits = 0.0,
+        axes_y_limits: Limits | None = None,
+        axes_x_ticks: Ticks | None = None,
+        axes_y_ticks: Ticks | None = None,
+        figure_size: FigureSize = (10, 6),
+        render_grid: bool = True,
+        grid_line_style: str = "--",
+        grid_line_width: float = 0.5,
+    ) -> Renderer:
         r"""
         Plot of the cost function evolution at each fitting iteration.
 
@@ -1390,62 +1438,62 @@ class NonParametricIterativeResult(Result):
 
     def view_iterations(
         self,
-        figure_id=None,
-        new_figure=False,
-        iters=None,
-        render_image=True,
-        subplots_enabled=False,
-        channels=None,
-        interpolation="bilinear",
-        cmap_name=None,
-        alpha=1.0,
-        masked=True,
-        render_lines=True,
-        line_style="-",
-        line_width=2,
-        line_colour=None,
-        render_markers=True,
-        marker_edge_colour=None,
-        marker_face_colour=None,
-        marker_style="o",
-        marker_size=4,
-        marker_edge_width=1.0,
-        render_numbering=False,
-        numbers_horizontal_align="center",
-        numbers_vertical_align="bottom",
-        numbers_font_name="sans-serif",
-        numbers_font_size=10,
-        numbers_font_style="normal",
-        numbers_font_weight="normal",
-        numbers_font_colour="k",
-        render_legend=True,
-        legend_title="",
-        legend_font_name="sans-serif",
-        legend_font_style="normal",
-        legend_font_size=10,
-        legend_font_weight="normal",
-        legend_marker_scale=None,
-        legend_location=2,
-        legend_bbox_to_anchor=(1.05, 1.0),
-        legend_border_axes_pad=None,
-        legend_n_columns=1,
-        legend_horizontal_spacing=None,
-        legend_vertical_spacing=None,
-        legend_border=True,
-        legend_border_padding=None,
-        legend_shadow=False,
-        legend_rounded_corners=False,
-        render_axes=False,
-        axes_font_name="sans-serif",
-        axes_font_size=10,
-        axes_font_style="normal",
-        axes_font_weight="normal",
-        axes_x_limits=None,
-        axes_y_limits=None,
-        axes_x_ticks=None,
-        axes_y_ticks=None,
-        figure_size=(7, 7),
-    ):
+        figure_id: FigureId | None = None,
+        new_figure: bool = False,
+        iters: int | list[int] | None = None,
+        render_image: bool = True,
+        subplots_enabled: bool = False,
+        channels: int | Sequence[int] | str | None = None,
+        interpolation: str = "bilinear",
+        cmap_name: str | None = None,
+        alpha: float = 1.0,
+        masked: bool = True,
+        render_lines: bool = True,
+        line_style: LineStyle = "-",
+        line_width: float = 2,
+        line_colour: Colours | None = None,
+        render_markers: bool = True,
+        marker_edge_colour: Colours | None = None,
+        marker_face_colour: Colours | None = None,
+        marker_style: MarkerStyle = "o",
+        marker_size: float = 4,
+        marker_edge_width: float = 1.0,
+        render_numbering: bool = False,
+        numbers_horizontal_align: str = "center",
+        numbers_vertical_align: str = "bottom",
+        numbers_font_name: FontName = "sans-serif",
+        numbers_font_size: float = 10,
+        numbers_font_style: FontStyle = "normal",
+        numbers_font_weight: FontWeight = "normal",
+        numbers_font_colour: Colours | None = "k",
+        render_legend: bool = True,
+        legend_title: str = "",
+        legend_font_name: FontName = "sans-serif",
+        legend_font_style: FontStyle = "normal",
+        legend_font_size: float = 10,
+        legend_font_weight: FontWeight = "normal",
+        legend_marker_scale: float | None = None,
+        legend_location: int | str = 2,
+        legend_bbox_to_anchor: tuple[float, float] = (1.05, 1.0),
+        legend_border_axes_pad: float | None = None,
+        legend_n_columns: int = 1,
+        legend_horizontal_spacing: float | None = None,
+        legend_vertical_spacing: float | None = None,
+        legend_border: bool = True,
+        legend_border_padding: float | None = None,
+        legend_shadow: bool = False,
+        legend_rounded_corners: bool = False,
+        render_axes: bool = False,
+        axes_font_name: FontName = "sans-serif",
+        axes_font_size: float = 10,
+        axes_font_style: FontStyle = "normal",
+        axes_font_weight: FontWeight = "normal",
+        axes_x_limits: Limits | None = None,
+        axes_y_limits: Limits | None = None,
+        axes_x_ticks: Ticks | None = None,
+        axes_y_ticks: Ticks | None = None,
+        figure_size: FigureSize = (7, 7),
+    ) -> MatplotlibRenderer:
         """
         Visualize the iterations of the fitting process.
 
@@ -1713,8 +1761,8 @@ class NonParametricIterativeResult(Result):
             image = Image(self.image.pixels)
         # Assign pointclouds to image
         n_digits = len(str(self.n_iters))
-        groups = []
-        subplots_titles = {}
+        groups: list[str] = []
+        subplots_titles: dict[str, str] = {}
         iters_offset = 1
         if self.initial_shape is not None:
             iters_offset = 0
@@ -1838,15 +1886,15 @@ class ParametricIterativeResult(NonParametricIterativeResult):
 
     def __init__(
         self,
-        shapes,
-        shape_parameters,
-        initial_shape=None,
-        image=None,
-        gt_shape=None,
-        costs=None,
-    ):
+        shapes: Sequence[PointCloud],
+        shape_parameters: Sequence[NDArray[Any]],
+        initial_shape: PointCloud | None = None,
+        image: Image | None = None,
+        gt_shape: PointCloud | None = None,
+        costs: Sequence[float] | None = None,
+    ) -> None:
         # Assign shape parameters
-        self._shape_parameters = shape_parameters
+        self._shape_parameters: list[NDArray[Any]] = list(shape_parameters)
         # Get reconstructed initial shape
         self._reconstructed_initial_shape = shapes[0]
         # Call superclass
@@ -1862,7 +1910,7 @@ class ParametricIterativeResult(NonParametricIterativeResult):
         self._n_iters -= 1
 
     @property
-    def shapes(self):
+    def shapes(self) -> list[PointCloud]:
         r"""
         Returns the `list` of shapes obtained at each iteration of the fitting
         process. The `list` includes the `initial_shape` (if it exists),
@@ -1873,7 +1921,7 @@ class ParametricIterativeResult(NonParametricIterativeResult):
         return self._shapes
 
     @property
-    def shape_parameters(self):
+    def shape_parameters(self) -> list[NDArray[Any]]:
         r"""
         Returns the `list` of shape parameters obtained at each iteration of
         the fitting process. The `list` includes the parameters of the
@@ -1884,7 +1932,7 @@ class ParametricIterativeResult(NonParametricIterativeResult):
         return self._shape_parameters
 
     @property
-    def reconstructed_initial_shape(self):
+    def reconstructed_initial_shape(self) -> PointCloud:
         r"""
         Returns the initial shape's reconstruction with the shape model that was
         used to initialise the iterative optimisation process.
@@ -1897,7 +1945,7 @@ class ParametricIterativeResult(NonParametricIterativeResult):
             return self.shapes[0]
 
     @property
-    def _reconstruction_indices(self):
+    def _reconstruction_indices(self) -> list[int]:
         r"""
         Returns a list with the indices of reconstructed shapes in the `shapes`
         list.
@@ -1909,7 +1957,9 @@ class ParametricIterativeResult(NonParametricIterativeResult):
         else:
             return [0]
 
-    def reconstructed_initial_error(self, compute_error=None):
+    def reconstructed_initial_error(
+        self, compute_error: Callable[[PointCloud, PointCloud], float] | None = None
+    ) -> float:
         r"""
         Returns the error of the reconstructed initial shape of the fitting
         process, if the ground truth shape exists. This is the error computed
@@ -1944,62 +1994,62 @@ class ParametricIterativeResult(NonParametricIterativeResult):
 
     def view_iterations(
         self,
-        figure_id=None,
-        new_figure=False,
-        iters=None,
-        render_image=True,
-        subplots_enabled=False,
-        channels=None,
-        interpolation="bilinear",
-        cmap_name=None,
-        alpha=1.0,
-        masked=True,
-        render_lines=True,
-        line_style="-",
-        line_width=2,
-        line_colour=None,
-        render_markers=True,
-        marker_edge_colour=None,
-        marker_face_colour=None,
-        marker_style="o",
-        marker_size=4,
-        marker_edge_width=1.0,
-        render_numbering=False,
-        numbers_horizontal_align="center",
-        numbers_vertical_align="bottom",
-        numbers_font_name="sans-serif",
-        numbers_font_size=10,
-        numbers_font_style="normal",
-        numbers_font_weight="normal",
-        numbers_font_colour="k",
-        render_legend=True,
-        legend_title="",
-        legend_font_name="sans-serif",
-        legend_font_style="normal",
-        legend_font_size=10,
-        legend_font_weight="normal",
-        legend_marker_scale=None,
-        legend_location=2,
-        legend_bbox_to_anchor=(1.05, 1.0),
-        legend_border_axes_pad=None,
-        legend_n_columns=1,
-        legend_horizontal_spacing=None,
-        legend_vertical_spacing=None,
-        legend_border=True,
-        legend_border_padding=None,
-        legend_shadow=False,
-        legend_rounded_corners=False,
-        render_axes=False,
-        axes_font_name="sans-serif",
-        axes_font_size=10,
-        axes_font_style="normal",
-        axes_font_weight="normal",
-        axes_x_limits=None,
-        axes_y_limits=None,
-        axes_x_ticks=None,
-        axes_y_ticks=None,
-        figure_size=(7, 7),
-    ):
+        figure_id: FigureId | None = None,
+        new_figure: bool = False,
+        iters: int | list[int] | None = None,
+        render_image: bool = True,
+        subplots_enabled: bool = False,
+        channels: int | Sequence[int] | str | None = None,
+        interpolation: str = "bilinear",
+        cmap_name: str | None = None,
+        alpha: float = 1.0,
+        masked: bool = True,
+        render_lines: bool = True,
+        line_style: LineStyle = "-",
+        line_width: float = 2,
+        line_colour: Colours | None = None,
+        render_markers: bool = True,
+        marker_edge_colour: Colours | None = None,
+        marker_face_colour: Colours | None = None,
+        marker_style: MarkerStyle = "o",
+        marker_size: float = 4,
+        marker_edge_width: float = 1.0,
+        render_numbering: bool = False,
+        numbers_horizontal_align: str = "center",
+        numbers_vertical_align: str = "bottom",
+        numbers_font_name: FontName = "sans-serif",
+        numbers_font_size: float = 10,
+        numbers_font_style: FontStyle = "normal",
+        numbers_font_weight: FontWeight = "normal",
+        numbers_font_colour: Colours | None = "k",
+        render_legend: bool = True,
+        legend_title: str = "",
+        legend_font_name: FontName = "sans-serif",
+        legend_font_style: FontStyle = "normal",
+        legend_font_size: float = 10,
+        legend_font_weight: FontWeight = "normal",
+        legend_marker_scale: float | None = None,
+        legend_location: int | str = 2,
+        legend_bbox_to_anchor: tuple[float, float] = (1.05, 1.0),
+        legend_border_axes_pad: float | None = None,
+        legend_n_columns: int = 1,
+        legend_horizontal_spacing: float | None = None,
+        legend_vertical_spacing: float | None = None,
+        legend_border: bool = True,
+        legend_border_padding: float | None = None,
+        legend_shadow: bool = False,
+        legend_rounded_corners: bool = False,
+        render_axes: bool = False,
+        axes_font_name: FontName = "sans-serif",
+        axes_font_size: float = 10,
+        axes_font_style: FontStyle = "normal",
+        axes_font_weight: FontWeight = "normal",
+        axes_x_limits: Limits | None = None,
+        axes_y_limits: Limits | None = None,
+        axes_x_ticks: Ticks | None = None,
+        axes_y_ticks: Ticks | None = None,
+        figure_size: FigureSize = (7, 7),
+    ) -> MatplotlibRenderer:
         """
         Visualize the iterations of the fitting process.
 
@@ -2268,8 +2318,8 @@ class ParametricIterativeResult(NonParametricIterativeResult):
             image = Image(self.image.pixels)
         # Assign pointclouds to image
         n_digits = len(str(self.n_iters))
-        groups = []
-        subplots_titles = {}
+        groups: list[str] = []
+        subplots_titles: dict[str, str] = {}
         iters_offset = 0
         if self.initial_shape is not None:
             iters_offset = 1
@@ -2384,13 +2434,13 @@ class MultiScaleNonParametricIterativeResult(NonParametricIterativeResult):
 
     def __init__(
         self,
-        results,
-        scales,
-        affine_transforms,
-        scale_transforms,
-        image=None,
-        gt_shape=None,
-    ):
+        results: Sequence[Any],
+        scales: Sequence[Any],
+        affine_transforms: Sequence[Affine],
+        scale_transforms: Sequence[UniformScale | NonUniformScale],
+        image: Image | None = None,
+        gt_shape: PointCloud | None = None,
+    ) -> None:
         # Make sure results and scales are iterable
         if not isinstance(results, collections_abc.Iterable):
             results = [results]
@@ -2448,7 +2498,7 @@ class MultiScaleNonParametricIterativeResult(NonParametricIterativeResult):
                 self._costs += r.costs
 
     @property
-    def n_iters_per_scale(self):
+    def n_iters_per_scale(self) -> list[int]:
         r"""
         Returns the number of iterations per scale of the fitting process.
 
@@ -2457,7 +2507,7 @@ class MultiScaleNonParametricIterativeResult(NonParametricIterativeResult):
         return self._n_iters_per_scale
 
     @property
-    def n_scales(self):
+    def n_scales(self) -> int:
         r"""
         Returns the number of scales used during the fitting process.
 
@@ -2502,13 +2552,13 @@ class MultiScaleParametricIterativeResult(MultiScaleNonParametricIterativeResult
 
     def __init__(
         self,
-        results,
-        scales,
-        affine_transforms,
-        scale_transforms,
-        image=None,
-        gt_shape=None,
-    ):
+        results: Sequence[Any],
+        scales: Sequence[Any],
+        affine_transforms: Sequence[Affine],
+        scale_transforms: Sequence[UniformScale | NonUniformScale],
+        image: Image | None = None,
+        gt_shape: PointCloud | None = None,
+    ) -> None:
         # Call superclass
         super(MultiScaleParametricIterativeResult, self).__init__(
             results=results,
@@ -2526,7 +2576,7 @@ class MultiScaleParametricIterativeResult(MultiScaleNonParametricIterativeResult
         self._n_iters -= len(scales)
 
     @property
-    def shape_parameters(self):
+    def shape_parameters(self) -> list[NDArray[Any]]:
         r"""
         Returns the `list` of shape parameters obtained at each iteration of
         the fitting process. The `list` includes the parameters of the
@@ -2537,7 +2587,7 @@ class MultiScaleParametricIterativeResult(MultiScaleNonParametricIterativeResult
         return self._shape_parameters
 
     @property
-    def reconstructed_initial_shapes(self):
+    def reconstructed_initial_shapes(self) -> list[PointCloud]:
         r"""
         Returns the result of the reconstruction step that takes place at each
         scale before applying the iterative optimisation.
@@ -2548,7 +2598,7 @@ class MultiScaleParametricIterativeResult(MultiScaleNonParametricIterativeResult
         return [self.shapes[i] for i in ids]
 
     @property
-    def _reconstruction_indices(self):
+    def _reconstruction_indices(self) -> list[int]:
         r"""
         Returns a list with the indices of reconstructed shapes in the `shapes`
         list.
@@ -2567,7 +2617,9 @@ class MultiScaleParametricIterativeResult(MultiScaleNonParametricIterativeResult
                 ids.append(previous_val + self.n_iters_per_scale[i - 1] + 1)
         return ids
 
-    def reconstructed_initial_error(self, compute_error=None):
+    def reconstructed_initial_error(
+        self, compute_error: Callable[[PointCloud, PointCloud], float] | None = None
+    ) -> float:
         r"""
         Returns the error of the reconstructed initial shape of the fitting
         process, if the ground truth shape exists. This is the error computed
@@ -2602,62 +2654,62 @@ class MultiScaleParametricIterativeResult(MultiScaleNonParametricIterativeResult
 
     def view_iterations(
         self,
-        figure_id=None,
-        new_figure=False,
-        iters=None,
-        render_image=True,
-        subplots_enabled=False,
-        channels=None,
-        interpolation="bilinear",
-        cmap_name=None,
-        alpha=1.0,
-        masked=True,
-        render_lines=True,
-        line_style="-",
-        line_width=2,
-        line_colour=None,
-        render_markers=True,
-        marker_edge_colour=None,
-        marker_face_colour=None,
-        marker_style="o",
-        marker_size=4,
-        marker_edge_width=1.0,
-        render_numbering=False,
-        numbers_horizontal_align="center",
-        numbers_vertical_align="bottom",
-        numbers_font_name="sans-serif",
-        numbers_font_size=10,
-        numbers_font_style="normal",
-        numbers_font_weight="normal",
-        numbers_font_colour="k",
-        render_legend=True,
-        legend_title="",
-        legend_font_name="sans-serif",
-        legend_font_style="normal",
-        legend_font_size=10,
-        legend_font_weight="normal",
-        legend_marker_scale=None,
-        legend_location=2,
-        legend_bbox_to_anchor=(1.05, 1.0),
-        legend_border_axes_pad=None,
-        legend_n_columns=1,
-        legend_horizontal_spacing=None,
-        legend_vertical_spacing=None,
-        legend_border=True,
-        legend_border_padding=None,
-        legend_shadow=False,
-        legend_rounded_corners=False,
-        render_axes=False,
-        axes_font_name="sans-serif",
-        axes_font_size=10,
-        axes_font_style="normal",
-        axes_font_weight="normal",
-        axes_x_limits=None,
-        axes_y_limits=None,
-        axes_x_ticks=None,
-        axes_y_ticks=None,
-        figure_size=(7, 7),
-    ):
+        figure_id: FigureId | None = None,
+        new_figure: bool = False,
+        iters: int | list[int] | None = None,
+        render_image: bool = True,
+        subplots_enabled: bool = False,
+        channels: int | Sequence[int] | str | None = None,
+        interpolation: str = "bilinear",
+        cmap_name: str | None = None,
+        alpha: float = 1.0,
+        masked: bool = True,
+        render_lines: bool = True,
+        line_style: LineStyle = "-",
+        line_width: float = 2,
+        line_colour: Colours | None = None,
+        render_markers: bool = True,
+        marker_edge_colour: Colours | None = None,
+        marker_face_colour: Colours | None = None,
+        marker_style: MarkerStyle = "o",
+        marker_size: float = 4,
+        marker_edge_width: float = 1.0,
+        render_numbering: bool = False,
+        numbers_horizontal_align: str = "center",
+        numbers_vertical_align: str = "bottom",
+        numbers_font_name: FontName = "sans-serif",
+        numbers_font_size: float = 10,
+        numbers_font_style: FontStyle = "normal",
+        numbers_font_weight: FontWeight = "normal",
+        numbers_font_colour: Colours | None = "k",
+        render_legend: bool = True,
+        legend_title: str = "",
+        legend_font_name: FontName = "sans-serif",
+        legend_font_style: FontStyle = "normal",
+        legend_font_size: float = 10,
+        legend_font_weight: FontWeight = "normal",
+        legend_marker_scale: float | None = None,
+        legend_location: int | str = 2,
+        legend_bbox_to_anchor: tuple[float, float] = (1.05, 1.0),
+        legend_border_axes_pad: float | None = None,
+        legend_n_columns: int = 1,
+        legend_horizontal_spacing: float | None = None,
+        legend_vertical_spacing: float | None = None,
+        legend_border: bool = True,
+        legend_border_padding: float | None = None,
+        legend_shadow: bool = False,
+        legend_rounded_corners: bool = False,
+        render_axes: bool = False,
+        axes_font_name: FontName = "sans-serif",
+        axes_font_size: float = 10,
+        axes_font_style: FontStyle = "normal",
+        axes_font_weight: FontWeight = "normal",
+        axes_x_limits: Limits | None = None,
+        axes_y_limits: Limits | None = None,
+        axes_x_ticks: Ticks | None = None,
+        axes_y_ticks: Ticks | None = None,
+        figure_size: FigureSize = (7, 7),
+    ) -> MatplotlibRenderer:
         """
         Visualize the iterations of the fitting process.
 
@@ -2926,8 +2978,8 @@ class MultiScaleParametricIterativeResult(MultiScaleNonParametricIterativeResult
             image = Image(self.image.pixels)
         # Assign pointclouds to image
         n_digits = len(str(self.n_iters))
-        groups = []
-        subplots_titles = {}
+        groups: list[str] = []
+        subplots_titles: dict[str, str] = {}
         iters_offset = -2
         if self.initial_shape is not None:
             iters_offset = -1

@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 from functools import partial
 import numpy as np
 
@@ -12,6 +15,16 @@ from menpofit.sdm.algorithm.base import (
     print_parametric_info,
 )
 from menpofit.visualize import print_progress
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from menpo.image.base import Image
+    from menpo.model.pca import PCAModel
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.aam.algorithm.lk import LucasKanadeBaseInterface
+    from menpofit.differentiable import ParametricWarp
+    from menpofit.aam.result import AAMAlgorithmResult
+    from numpy.typing import NDArray
 
 
 class ParametricSupervisedDescentAlgorithm(BaseSupervisedDescentAlgorithm):
@@ -39,10 +52,10 @@ class ParametricSupervisedDescentAlgorithm(BaseSupervisedDescentAlgorithm):
 
     def __init__(
         self,
-        aam_interface,
-        n_iterations=10,
-        compute_error=euclidean_bb_normalised_error,
-    ):
+        aam_interface: LucasKanadeBaseInterface,
+        n_iterations: int = 10,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+    ) -> None:
         super(ParametricSupervisedDescentAlgorithm, self).__init__()
 
         self.interface = aam_interface
@@ -52,7 +65,7 @@ class ParametricSupervisedDescentAlgorithm(BaseSupervisedDescentAlgorithm):
         self._precompute()
 
     @property
-    def appearance_model(self):
+    def appearance_model(self) -> PCAModel:
         r"""
         Returns the appearance model of the AAM.
 
@@ -61,7 +74,7 @@ class ParametricSupervisedDescentAlgorithm(BaseSupervisedDescentAlgorithm):
         return self.interface.appearance_model
 
     @property
-    def transform(self):
+    def transform(self) -> ParametricWarp:
         r"""
         Returns the model driven differential transform object of the AAM, e.g.
         :map:`DifferentiablePiecewiseAffine` or
@@ -71,24 +84,37 @@ class ParametricSupervisedDescentAlgorithm(BaseSupervisedDescentAlgorithm):
         """
         return self.interface.transform
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # Grab appearance model mean
         a_bar = self.appearance_model.mean()
         # Vectorise it and mask it
         self.a_bar_m = a_bar.as_vector()[self.interface.i_mask]
 
-    def _compute_delta_x(self, gt_shapes, current_shapes):
+    def _compute_delta_x(
+        self, gt_shapes: list[PointCloud], current_shapes: list[list[PointCloud]]
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         # This is called first - so train shape model here
         return compute_parametric_delta_x(gt_shapes, current_shapes, self.transform)
 
-    def _update_estimates(self, estimated_delta_x, delta_x, gt_x, current_shapes):
+    def _update_estimates(
+        self,
+        estimated_delta_x: NDArray[Any],
+        delta_x: NDArray[Any],
+        gt_x: NDArray[Any],
+        current_shapes: list[list[PointCloud]],
+    ) -> None:
         update_parametric_estimates(
             estimated_delta_x, delta_x, gt_x, current_shapes, self.transform
         )
 
     def _compute_training_features(
-        self, images, gt_shapes, current_shapes, prefix="", verbose=False
-    ):
+        self,
+        images: list[Image],
+        gt_shapes: list[PointCloud],
+        current_shapes: list[list[PointCloud]],
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> NDArray[Any]:
         wrap = partial(
             print_progress,
             prefix="{}Extracting patches".format(prefix),
@@ -96,7 +122,7 @@ class ParametricSupervisedDescentAlgorithm(BaseSupervisedDescentAlgorithm):
             verbose=verbose,
         )
 
-        features = []
+        features: list[NDArray[Any]] = []
         for im, shapes in wrap(list(zip(images, current_shapes))):
             for s in shapes:
                 param_feature = self._compute_test_features(im, s)
@@ -104,21 +130,23 @@ class ParametricSupervisedDescentAlgorithm(BaseSupervisedDescentAlgorithm):
 
         return np.vstack(features)
 
-    def _compute_test_features(self, image, current_shape):
+    def _compute_test_features(
+        self, image: Image, current_shape: PointCloud
+    ) -> NDArray[Any]:
         # Make sure you call: self.transform.set_target(current_shape)
         # before calculating the warp
         raise NotImplementedError()
 
     def _print_regression_info(
         self,
-        _,
-        gt_shapes,
-        n_perturbations,
-        delta_x,
-        estimated_delta_x,
-        level_index,
-        prefix="",
-    ):
+        _: PointCloud,
+        gt_shapes: list[PointCloud],
+        n_perturbations: int,
+        delta_x: NDArray[Any],
+        estimated_delta_x: NDArray[Any],
+        level_index: int,
+        prefix: str = "",
+    ) -> None:
         print_parametric_info(
             self.transform,
             gt_shapes,
@@ -130,7 +158,14 @@ class ParametricSupervisedDescentAlgorithm(BaseSupervisedDescentAlgorithm):
             prefix=prefix,
         )
 
-    def run(self, image, initial_shape, gt_shape=None, return_costs=False, **kwargs):
+    def run(
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        return_costs: bool = False,
+        **kwargs: Any,
+    ) -> AAMAlgorithmResult:
         r"""
         Run the algorithm to an image given an initial shape.
 
@@ -196,7 +231,9 @@ class MeanTemplate(ParametricSupervisedDescentAlgorithm):
     as features in the regression.
     """
 
-    def _compute_test_features(self, image, current_shape):
+    def _compute_test_features(
+        self, image: Image, current_shape: PointCloud
+    ) -> NDArray[Any]:
         self.transform.set_target(current_shape)
         i = self.interface.warp(image)
         i_m = i.as_vector()[self.interface.i_mask]
@@ -234,12 +271,12 @@ class MeanTemplateNewton(MeanTemplate):
 
     def __init__(
         self,
-        aam_interface,
-        n_iterations=3,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-    ):
+        aam_interface: LucasKanadeBaseInterface,
+        n_iterations: int = 3,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+    ) -> None:
         super(MeanTemplateNewton, self).__init__(
             aam_interface, n_iterations=n_iterations, compute_error=compute_error
         )
@@ -280,13 +317,13 @@ class MeanTemplateGaussNewton(MeanTemplate):
 
     def __init__(
         self,
-        aam_interface,
-        n_iterations=3,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        alpha2=0,
-        bias=True,
-    ):
+        aam_interface: LucasKanadeBaseInterface,
+        n_iterations: int = 3,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        alpha2: int = 0,
+        bias: bool = True,
+    ) -> None:
         super(MeanTemplateGaussNewton, self).__init__(
             aam_interface, n_iterations=n_iterations, compute_error=compute_error
         )
@@ -303,14 +340,14 @@ class ProjectOut(ParametricSupervisedDescentAlgorithm):
     vectors as features in the regression.
     """
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         super(ProjectOut, self)._precompute()
         A = self.appearance_model.components
         self.A_m = A.T[self.interface.i_mask, :]
 
         self.pinv_A_m = np.linalg.pinv(self.A_m)
 
-    def project_out(self, J):
+    def project_out(self, J: NDArray[Any]) -> NDArray[Any]:
         r"""
         Projects-out the appearance subspace from a given vector or matrix.
 
@@ -319,7 +356,9 @@ class ProjectOut(ParametricSupervisedDescentAlgorithm):
         # Project-out appearance bases from a particular vector or matrix
         return J - self.A_m.dot(self.pinv_A_m.dot(J))
 
-    def _compute_test_features(self, image, current_shape):
+    def _compute_test_features(
+        self, image: Image, current_shape: PointCloud
+    ) -> NDArray[Any]:
         self.transform.set_target(current_shape)
         i = self.interface.warp(image)
         i_m = i.as_vector()[self.interface.i_mask]
@@ -363,12 +402,12 @@ class ProjectOutNewton(ProjectOut):
 
     def __init__(
         self,
-        aam_interface,
-        n_iterations=3,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-    ):
+        aam_interface: LucasKanadeBaseInterface,
+        n_iterations: int = 3,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+    ) -> None:
         super(ProjectOutNewton, self).__init__(
             aam_interface, n_iterations=n_iterations, compute_error=compute_error
         )
@@ -409,13 +448,13 @@ class ProjectOutGaussNewton(ProjectOut):
 
     def __init__(
         self,
-        aam_interface,
-        n_iterations=3,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        alpha2=0,
-        bias=True,
-    ):
+        aam_interface: LucasKanadeBaseInterface,
+        n_iterations: int = 3,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        alpha2: int = 0,
+        bias: bool = True,
+    ) -> None:
         super(ProjectOutGaussNewton, self).__init__(
             aam_interface, n_iterations=n_iterations, compute_error=compute_error
         )
@@ -432,14 +471,14 @@ class AppearanceWeights(ParametricSupervisedDescentAlgorithm):
     appearance vectors as features in the regression.
     """
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         super(AppearanceWeights, self)._precompute()
         A = self.appearance_model.components
         A_m = A.T[self.interface.i_mask, :]
 
         self.pinv_A_m = np.linalg.pinv(A_m)
 
-    def project(self, J):
+    def project(self, J: NDArray[Any]) -> NDArray[Any]:
         r"""
         Projects a given vector or matrix onto the appearance subspace.
 
@@ -448,7 +487,9 @@ class AppearanceWeights(ParametricSupervisedDescentAlgorithm):
         # Project a particular vector or matrix onto the appearance bases
         return self.pinv_A_m.dot(J - self.a_bar_m)
 
-    def _compute_test_features(self, image, current_shape):
+    def _compute_test_features(
+        self, image: Image, current_shape: PointCloud
+    ) -> NDArray[Any]:
         self.transform.set_target(current_shape)
         i = self.interface.warp(image)
         i_m = i.as_vector()[self.interface.i_mask]
@@ -487,12 +528,12 @@ class AppearanceWeightsNewton(AppearanceWeights):
 
     def __init__(
         self,
-        aam_interface,
-        n_iterations=3,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-    ):
+        aam_interface: LucasKanadeBaseInterface,
+        n_iterations: int = 3,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+    ) -> None:
         super(AppearanceWeightsNewton, self).__init__(
             aam_interface, n_iterations=n_iterations, compute_error=compute_error
         )
@@ -533,13 +574,13 @@ class AppearanceWeightsGaussNewton(AppearanceWeights):
 
     def __init__(
         self,
-        aam_interface,
-        n_iterations=3,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        alpha2=0,
-        bias=True,
-    ):
+        aam_interface: LucasKanadeBaseInterface,
+        n_iterations: int = 3,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        alpha2: int = 0,
+        bias: bool = True,
+    ) -> None:
         super(AppearanceWeightsGaussNewton, self).__init__(
             aam_interface, n_iterations=n_iterations, compute_error=compute_error
         )

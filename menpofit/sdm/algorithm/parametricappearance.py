@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 from functools import partial
 
@@ -19,6 +23,14 @@ from .base import (
     fit_non_parametric_shape,
 )
 
+if TYPE_CHECKING:
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from collections.abc import Callable
+    from menpo.model.pca import PCAVectorModel
+    from menpofit.result import NonParametricIterativeResult
+    from numpy.typing import NDArray
+
 
 class ParametricAppearanceSDAlgorithm(BaseSupervisedDescentAlgorithm):
     r"""
@@ -31,28 +43,46 @@ class ParametricAppearanceSDAlgorithm(BaseSupervisedDescentAlgorithm):
         The class to be used for building the appearance model.
     """
 
-    def __init__(self, appearance_model_cls=PCAVectorModel):
+    def __init__(
+        self,
+        appearance_model_cls: Callable[[NDArray[Any]], PCAVectorModel] = PCAVectorModel,
+    ) -> None:
         super(ParametricAppearanceSDAlgorithm, self).__init__()
         self.regressors = []
         self.appearance_model_cls = appearance_model_cls
-        self.appearance_model = None
+        self.appearance_model: PCAVectorModel | None = None
 
     @property
-    def _multi_scale_fitter_result(self):
+    def _multi_scale_fitter_result(
+        self,
+    ) -> type[MultiScaleNonParametricIterativeResult]:
         # The result class to be used by a multi-scale fitter
         return MultiScaleNonParametricIterativeResult
 
-    def _compute_delta_x(self, gt_shapes, current_shapes):
+    def _compute_delta_x(
+        self, gt_shapes: list[PointCloud], current_shapes: list[list[PointCloud]]
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         return compute_non_parametric_delta_x(gt_shapes, current_shapes)
 
-    def _update_estimates(self, estimated_delta_x, delta_x, gt_x, current_shapes):
+    def _update_estimates(
+        self,
+        estimated_delta_x: NDArray[Any],
+        delta_x: NDArray[Any],
+        gt_x: NDArray[Any],
+        current_shapes: list[list[PointCloud]],
+    ) -> None:
         update_non_parametric_estimates(
             estimated_delta_x, delta_x, gt_x, current_shapes
         )
 
     def _compute_training_features(
-        self, images, gt_shapes, current_shapes, prefix="", verbose=False
-    ):
+        self,
+        images: list[Image],
+        gt_shapes: list[PointCloud],
+        current_shapes: list[list[PointCloud]],
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> NDArray[Any]:
 
         if self.appearance_model is None:
             self.appearance_model = build_appearance_model(
@@ -80,16 +110,25 @@ class ParametricAppearanceSDAlgorithm(BaseSupervisedDescentAlgorithm):
 
         return np.vstack(features)
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
         raise NotImplementedError()
 
-    def _compute_test_features(self, image, current_shape):
+    def _compute_test_features(
+        self, image: Image, current_shape: PointCloud
+    ) -> NDArray[Any]:
         patch_feature = features_per_patch(
             image, current_shape, self.patch_shape, self.patch_features
         )
         return self._compute_parametric_features(patch_feature)
 
-    def run(self, image, initial_shape, gt_shape=None, return_costs=False, **kwargs):
+    def run(
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        return_costs: bool = False,
+        **kwargs: Any,
+    ) -> NonParametricIterativeResult:
         r"""
         Run the algorithm to an image given an initial shape.
 
@@ -120,14 +159,14 @@ class ParametricAppearanceSDAlgorithm(BaseSupervisedDescentAlgorithm):
 
     def _print_regression_info(
         self,
-        template_shape,
-        gt_shapes,
-        n_perturbations,
-        delta_x,
-        estimated_delta_x,
-        level_index,
-        prefix="",
-    ):
+        template_shape: PointCloud,
+        gt_shapes: list[PointCloud],
+        n_perturbations: int,
+        delta_x: NDArray[Any],
+        estimated_delta_x: NDArray[Any],
+        level_index: int,
+        prefix: str = "",
+    ) -> None:
         print_non_parametric_info(
             template_shape,
             gt_shapes,
@@ -167,14 +206,14 @@ class ParametricAppearanceNewton(ParametricAppearanceSDAlgorithm):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        appearance_model_cls=PCAVectorModel,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        appearance_model_cls: Callable[[NDArray[Any]], PCAVectorModel] = PCAVectorModel,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+    ) -> None:
         super(ParametricAppearanceNewton, self).__init__(
             appearance_model_cls=appearance_model_cls
         )
@@ -215,15 +254,15 @@ class ParametricAppearanceGaussNewton(ParametricAppearanceSDAlgorithm):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        appearance_model_cls=PCAVectorModel,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-        alpha2=0,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        appearance_model_cls: Callable[[NDArray[Any]], PCAVectorModel] = PCAVectorModel,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+        alpha2: int = 0,
+    ) -> None:
         super(ParametricAppearanceGaussNewton, self).__init__(
             appearance_model_cls=appearance_model_cls
         )
@@ -245,7 +284,8 @@ class ParametricAppearanceProjectOutNewton(ParametricAppearanceNewton):
     appearance vectors as features in the regression.
     """
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
+        assert self.appearance_model is not None  # built by training
         return self.appearance_model.project_out(patch.ravel())
 
 
@@ -257,7 +297,8 @@ class ParametricAppearanceMeanTemplateNewton(ParametricAppearanceNewton):
     appearance vectors as features in the regression.
     """
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
+        assert self.appearance_model is not None  # built by training
         return patch.ravel() - self.appearance_model.mean().ravel()
 
 
@@ -269,7 +310,8 @@ class ParametricAppearanceWeightsNewton(ParametricAppearanceNewton):
     weights of the appearance vectors as features in the regression.
     """
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
+        assert self.appearance_model is not None  # built by training
         return self.appearance_model.project(patch.ravel())
 
 
@@ -281,7 +323,8 @@ class ParametricAppearanceProjectOutGuassNewton(ParametricAppearanceGaussNewton)
     appearance vectors as features in the regression.
     """
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
+        assert self.appearance_model is not None  # built by training
         return self.appearance_model.project_out(patch.ravel())
 
 
@@ -293,7 +336,8 @@ class ParametricAppearanceMeanTemplateGuassNewton(ParametricAppearanceGaussNewto
     appearance vectors as features in the regression.
     """
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
+        assert self.appearance_model is not None  # built by training
         return patch.ravel() - self.appearance_model.mean().ravel()
 
 
@@ -305,5 +349,6 @@ class ParametricAppearanceWeightsGuassNewton(ParametricAppearanceGaussNewton):
     weights of the appearance vectors as features in the regression.
     """
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
+        assert self.appearance_model is not None  # built by training
         return self.appearance_model.project(patch.ravel())

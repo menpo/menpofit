@@ -1,9 +1,17 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, Literal, Protocol, TYPE_CHECKING, cast, overload
+
 import warnings
 import numpy as np
 from functools import wraps
 
 from menpo.feature.base import rebuild_feature_image
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from numpy.typing import NDArray
+    from menpo.image import Image
 
 try:
     # try importing pyfftw
@@ -32,8 +40,15 @@ except ImportError:
     from numpy.fft import fft2, ifft2, fftshift, ifftshift
 
 
+PadMode = Literal["constant", "symmetric"]
+
+
 # TODO: Document me!
-def pad(pixels, ext_shape, boundary="constant"):
+def pad(
+    pixels: NDArray[Any],
+    ext_shape: NDArray[Any] | Sequence[int],
+    boundary: PadMode = "constant",
+) -> NDArray[Any]:
     r""" """
     h, w = pixels.shape[-2:]
 
@@ -48,17 +63,15 @@ def pad(pixels, ext_shape, boundary="constant"):
     if w + 2 * w_margin < ext_shape[1]:
         w_margin += 1
 
-    pad_width = []
+    pad_width: list[tuple[int, int]] = []
     for _ in pixels.shape[:-2]:
         pad_width.append((0, 0))
     pad_width += [(h_margin, h_margin2), (w_margin, w_margin2)]
-    pad_width = tuple(pad_width)
-
-    return np.pad(pixels, pad_width, mode=boundary)
+    return np.pad(pixels, tuple(pad_width), mode=boundary)
 
 
 # TODO: Document me!
-def crop(pixels, shape):
+def crop(pixels: NDArray[Any], shape: NDArray[Any] | Sequence[Any]) -> NDArray[Any]:
     r""" """
     h, w = pixels.shape[-2:]
 
@@ -74,11 +87,28 @@ def crop(pixels, shape):
 
 
 # TODO: Document me!
-def ndconvolution(wrapped):
+class _NdConvolution(Protocol):
+    @overload
+    def __call__(
+        self, image: NDArray[Any], filter: NDArray[Any], *args: Any, **kwargs: Any
+    ) -> NDArray[Any]: ...
+
+    @overload
+    def __call__(
+        self, image: Image, filter: Image | NDArray[Any], *args: Any, **kwargs: Any
+    ) -> Image: ...
+
+
+def ndconvolution(wrapped: Callable[..., NDArray[Any]]) -> _NdConvolution:
     r""" """
 
     @wraps(wrapped)
-    def wrapper(image, filter, *args, **kwargs):
+    def wrapper(
+        image: Image | NDArray[Any],
+        filter: Image | NDArray[Any],
+        *args: Any,
+        **kwargs: Any,
+    ) -> Image | NDArray[Any]:
         if not isinstance(image, np.ndarray) and not isinstance(filter, np.ndarray):
             # Both image and filter are menpo images
             feature = wrapped(image.pixels, filter.pixels, *args, **kwargs)
@@ -93,12 +123,18 @@ def ndconvolution(wrapped):
         else:
             return wrapped(image, filter, *args, **kwargs)
 
-    return wrapper
+    return cast(_NdConvolution, wrapper)
 
 
 # TODO: Document me!
 @ndconvolution
-def fft_convolve2d(x, f, mode="same", boundary="constant", fft_filter=False):
+def fft_convolve2d(
+    x: NDArray[Any],
+    f: NDArray[Any],
+    mode: str = "same",
+    boundary: PadMode = "constant",
+    fft_filter: bool = False,
+) -> NDArray[Any]:
     r"""
     Performs fast 2d convolution in the frequency domain convolving each image
     channel with its corresponding filter channel.
@@ -171,8 +207,14 @@ def fft_convolve2d(x, f, mode="same", boundary="constant", fft_filter=False):
 # TODO: Document me!
 @ndconvolution
 def fft_convolve2d_sum(
-    x, f, mode="same", boundary="constant", fft_filter=False, axis=0, keepdims=True
-):
+    x: NDArray[Any],
+    f: NDArray[Any],
+    mode: str = "same",
+    boundary: PadMode = "constant",
+    fft_filter: bool = False,
+    axis: int = 0,
+    keepdims: bool = True,
+) -> NDArray[Any]:
     r"""
     Performs fast 2d convolution in the frequency domain convolving each image
     channel with its corresponding filter channel and summing across the
@@ -234,7 +276,7 @@ def fft_convolve2d_sum(
         fft_ext_f = fft2(ext_f)
 
     # compute extended convolution in Fourier domain
-    fft_ext_c = np.sum(fft_ext_f * fft_ext_x, axis=axis, keepdims=keepdims)
+    fft_ext_c = (fft_ext_f * fft_ext_x).sum(axis=axis, keepdims=keepdims)
 
     # compute ifft of extended convolution
     ext_c = np.real(ifftshift(ifft2(fft_ext_c), axes=(-2, -1)))

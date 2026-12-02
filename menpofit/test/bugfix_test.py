@@ -70,12 +70,14 @@ def test_an_int_sampling_is_a_sub_sampling_step(step):
     # a plain int used to select the single pixel with that index (and check_sampling refused it)
     from types import SimpleNamespace
 
+    from menpo.image import MaskedImage
+
     from menpofit.aam.algorithm.lk import LucasKanadeBaseInterface
     from menpofit.checks import check_sampling
 
     assert check_sampling(step, 2) == [step, step]
     interface = object.__new__(LucasKanadeBaseInterface)
-    interface.template = SimpleNamespace(n_true_pixels=lambda: 10, n_channels=1)
+    interface.template = MaskedImage.init_blank((2, 5), n_channels=1)  # 10 pixels
     interface.transform = SimpleNamespace(n_parameters=2)
     interface._build_sampling_mask(step)
     assert list(interface.i_mask) == [0, 3, 6, 9]

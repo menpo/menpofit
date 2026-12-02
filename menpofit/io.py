@@ -1,4 +1,7 @@
-from __future__ import absolute_import  # or menpofit.math causes trouble!
+from __future__ import annotations
+
+from typing import Any, Protocol, TYPE_CHECKING, cast
+
 import hashlib
 from math import ceil
 from pathlib import Path
@@ -6,6 +9,18 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from menpo.io import import_pickle
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Sequence
+    from http.client import HTTPResponse
+    from typing import BinaryIO
+    from menpo.image.base import Image
+    from menpo.shape.graph import PointDirectedGraph
+    from menpo.shape.pointcloud import PointCloud
+    from menpo.transform.homogeneous.base import Homogeneous
+    from menpofit.result import MultiScaleNonParametricIterativeResult
+
+    ImagePreprocess = Callable[[Image, PointCloud], tuple[Image, Homogeneous]]
 
 # The pretrained fitters are assets of a GitHub release of menpofit
 MENPOFIT_MODELS_URL = (
@@ -31,7 +46,9 @@ PRETRAINED_FITTERS_LICENCE = (
 )
 
 
-def image_greyscale_crop_preprocess(image, pointcloud, crop_proportion=1.0):
+def image_greyscale_crop_preprocess(
+    image: Image, pointcloud: PointCloud, crop_proportion: float = 1.0
+) -> tuple[Image, Homogeneous]:
     r"""
     Pre-processing function for a given test image. The function does the
     following:
@@ -67,9 +84,22 @@ def image_greyscale_crop_preprocess(image, pointcloud, crop_proportion=1.0):
         new_image = image.copy()
 
     # Crop image and return
-    return new_image.crop_to_pointcloud_proportion(
+    cropped, crop_transform = new_image.crop_to_pointcloud_proportion(
         pointcloud, crop_proportion, return_transform=True
     )
+    # menpo types the transform of a crop as a plain Transform: it is a Translation
+    return cropped, cast("Homogeneous", crop_transform)
+
+
+class _Fitter(Protocol):
+    # What PickleWrappedFitter needs of a fitter
+    def fit_from_bb(
+        self, image: Image, bounding_box: PointDirectedGraph, /, **kwargs: Any
+    ) -> MultiScaleNonParametricIterativeResult: ...
+
+    def fit_from_shape(
+        self, image: Image, initial_shape: PointCloud, /, **kwargs: Any
+    ) -> MultiScaleNonParametricIterativeResult: ...
 
 
 class PickleWrappedFitter(object):
@@ -187,13 +217,13 @@ class PickleWrappedFitter(object):
 
     def __init__(
         self,
-        fitter_cls,
-        fitter_args,
-        fitter_kwargs,
-        fit_from_bb_kwargs,
-        fit_from_shape_kwargs,
-        image_preprocess=image_greyscale_crop_preprocess,
-    ):
+        fitter_cls: Callable[..., _Fitter] | None,
+        fitter_args: Sequence[Any],
+        fitter_kwargs: dict[str, Any],
+        fit_from_bb_kwargs: dict[str, Any],
+        fit_from_shape_kwargs: dict[str, Any],
+        image_preprocess: ImagePreprocess | None = image_greyscale_crop_preprocess,
+    ) -> None:
         if fitter_cls is None:
             (self.wrapped_fitter,) = fitter_args
         else:
@@ -202,7 +232,9 @@ class PickleWrappedFitter(object):
         self._fit_from_shape_kwargs = fit_from_shape_kwargs
         self._image_preprocess = image_preprocess
 
-    def fit_from_bb(self, image, bounding_box, **kwargs):
+    def fit_from_bb(
+        self, image: Image, bounding_box: PointDirectedGraph, **kwargs: Any
+    ) -> MultiScaleNonParametricIterativeResult:
         r"""
         Fits the fitter to an image given an initial bounding box, using the
         optimal parameters that we chosen for this pickled fitter.
@@ -251,7 +283,9 @@ class PickleWrappedFitter(object):
                 result._shapes = [trans.apply(s) for s in result.shapes]
         return result
 
-    def fit_from_shape(self, image, initial_shape, **kwargs):
+    def fit_from_shape(
+        self, image: Image, initial_shape: PointCloud, **kwargs: Any
+    ) -> MultiScaleNonParametricIterativeResult:
         r"""
         Fits the fitter to an image given an initial shape, using the
         optimal parameters that we chosen for this pickled fitter.
@@ -300,7 +334,7 @@ class PickleWrappedFitter(object):
         return result
 
 
-def menpofit_data_dir_path():
+def menpofit_data_dir_path() -> Path:
     r"""
     Returns the path to the directory where the pretrained fitters are kept,
     ``~/.cache/menpofit``, creating it if needed.
@@ -315,7 +349,7 @@ def menpofit_data_dir_path():
     return data_path
 
 
-def filename_for_fitter(name):
+def filename_for_fitter(name: str) -> str:
     r"""
     Returns the filename of a fitter with the identifier ``name`` accounting
     for the menpofit binary compatibility version number.
@@ -333,7 +367,7 @@ def filename_for_fitter(name):
     return "{}_v{}.pkl".format(name, MENPOFIT_BINARY_VERSION)
 
 
-def url_of_fitter(name):
+def url_of_fitter(name: str) -> str:
     r"""
     Returns the remote URL for a fitter with identifier ``name``.
 
@@ -351,7 +385,7 @@ def url_of_fitter(name):
     return "{}/{}".format(MENPOFIT_MODELS_URL, filename_for_fitter(name))
 
 
-def path_of_fitter(name):
+def path_of_fitter(name: str) -> Path:
     r"""
     Returns a path to where a fitter with identifier ``name`` can be
     located on disk.
@@ -369,7 +403,9 @@ def path_of_fitter(name):
     return menpofit_data_dir_path() / filename_for_fitter(name)
 
 
-def copy_and_yield(fsrc, fdst, length=1024 * 1024):
+def copy_and_yield(
+    fsrc: HTTPResponse, fdst: BinaryIO, length: int = 1024 * 1024
+) -> Iterator[None]:
     """copy data from file-like object fsrc to file-like object fdst"""
     while 1:
         buf = fsrc.read(length)
@@ -379,7 +415,7 @@ def copy_and_yield(fsrc, fdst, length=1024 * 1024):
         yield
 
 
-def download_file(url, destination, verbose=False):
+def download_file(url: str, destination: Path, verbose: bool = False) -> None:
     r"""
     Download a file from a URL to a path, optionally reporting the progress
 
@@ -417,7 +453,7 @@ def download_file(url, destination, verbose=False):
     req.close()
 
 
-def sha256_of_file(path):
+def sha256_of_file(path: Path) -> str:
     r"""
     The SHA-256 of a file, as a string of hexadecimal digits.
 
@@ -438,7 +474,7 @@ def sha256_of_file(path):
     return digest.hexdigest()
 
 
-def load_fitter(name):
+def load_fitter(name: str) -> PickleWrappedFitter:
     r"""
     Load a fitter with identifier ``name``, pulling it from a remote URL if
     needed. A downloaded file is only kept if it is the file that was
@@ -484,7 +520,8 @@ def load_fitter(name):
                 partial_path.unlink()
     # Load the pickle and immediately invoke it.
     try:
-        return import_pickle(path)()
+        # The pickle is a partial over PickleWrappedFitter (see its docstring)
+        return cast("Callable[[], PickleWrappedFitter]", import_pickle(path))()
     except Exception as e:
         # Hmm something went wrong, and we couldn't load this fitter.
         # Purge it so next time we will redownload.

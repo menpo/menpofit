@@ -1,6 +1,13 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 from menpo.transform import PiecewiseAffine
 from menpofit.differentiable import DL, DX
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 
 class DifferentiablePiecewiseAffine(PiecewiseAffine, DL, DX):
@@ -18,7 +25,7 @@ class DifferentiablePiecewiseAffine(PiecewiseAffine, DL, DX):
     as well as anchor landmark changes.
     """
 
-    def d_dl(self, points):
+    def d_dl(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The derivative of the warp with respect to spatial changes in anchor
         landmark points or centres, evaluated at points.
@@ -77,7 +84,7 @@ class DifferentiablePiecewiseAffine(PiecewiseAffine, DL, DX):
         jac[linear_iterator, ijk_per_point] = gamma_ijk[..., None]
         return jac
 
-    def d_dx(self, points):
+    def d_dx(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The first order derivative of the warp with respect to spatial changes
         evaluated at points.

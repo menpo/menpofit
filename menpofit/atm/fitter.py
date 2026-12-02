@@ -1,7 +1,20 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 from menpofit import checks
 from menpofit.fitter import MultiScaleParametricFitter
 
 from .algorithm import InverseCompositional
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpofit.atm.algorithm import LucasKanade
+    from menpofit.atm.base import ATM
+    from menpo.image.base import Image
+    from menpo.image.masked import MaskedImage
+    from menpo.shape.pointcloud import PointCloud
+    from numpy.typing import NDArray
 
 
 class LucasKanadeATMFitter(MultiScaleParametricFitter):
@@ -41,8 +54,12 @@ class LucasKanadeATMFitter(MultiScaleParametricFitter):
     """
 
     def __init__(
-        self, atm, lk_algorithm_cls=InverseCompositional, n_shape=None, sampling=None
-    ):
+        self,
+        atm: ATM,
+        lk_algorithm_cls: type[LucasKanade] = InverseCompositional,
+        n_shape: float | None = None,
+        sampling: int | NDArray[Any] | Sequence[Any] | None = None,
+    ) -> None:
         # Check parameters. The fitter works on its own trimmed copy of the ATM:
         # the one that was given is not changed
         atm = checks.trimmed_copy(atm, shape_models=n_shape)
@@ -53,6 +70,7 @@ class LucasKanadeATMFitter(MultiScaleParametricFitter):
         interfaces = atm.build_fitter_interfaces(self._sampling)
         algorithms = [lk_algorithm_cls(interface) for interface in interfaces]
 
+        assert atm.reference_shape is not None  # set by training
         # Call superclass
         super(LucasKanadeATMFitter, self).__init__(
             scales=atm.scales,
@@ -62,7 +80,7 @@ class LucasKanadeATMFitter(MultiScaleParametricFitter):
         )
 
     @property
-    def atm(self):
+    def atm(self) -> ATM:
         r"""
         The trained ATM model.
 
@@ -70,7 +88,9 @@ class LucasKanadeATMFitter(MultiScaleParametricFitter):
         """
         return self._model
 
-    def warped_images(self, image, shapes):
+    def warped_images(
+        self, image: Image, shapes: list[PointCloud]
+    ) -> list[MaskedImage] | NDArray[Any]:
         r"""
         Given an input test image and a list of shapes, it warps the image
         into the shapes. This is useful for generating the warped images of a
@@ -92,7 +112,7 @@ class LucasKanadeATMFitter(MultiScaleParametricFitter):
         """
         return self.algorithms[-1].interface.warped_images(image=image, shapes=shapes)
 
-    def __str__(self):
+    def __str__(self) -> str:
         # Compute scale info strings
         scales_info = []
         lvl_str_tmplt = r"""   - Scale {}
@@ -106,7 +126,7 @@ class LucasKanadeATMFitter(MultiScaleParametricFitter):
                     self.atm.shape_models[k].n_global_parameters,
                 )
             )
-        scales_info = "\n".join(scales_info)
+        scales_info_text = "\n".join(scales_info)
 
         cls_str = r"""{class_title}
  - Scales: {scales}
@@ -114,6 +134,6 @@ class LucasKanadeATMFitter(MultiScaleParametricFitter):
     """.format(
             class_title=self.algorithms[0].__str__(),
             scales=self.scales,
-            scales_info=scales_info,
+            scales_info=scales_info_text,
         )
         return self.atm.__str__() + cls_str

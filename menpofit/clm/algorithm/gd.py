@@ -1,11 +1,21 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 
 from menpofit.base import build_grid
 from menpofit.fitter import raise_costs_warning
 from menpofit.result import ParametricIterativeResult
 
-multivariate_normal = None  # expensive, from scipy.stats
+if TYPE_CHECKING:
+    from menpofit.clm.expert.ensemble import CorrelationFilterExpertEnsemble
+    from menpofit.modelinstance import OrthoPDM
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.result import ParametricIterativeResult
+
+multivariate_normal: Any = None  # expensive, from scipy.stats
 
 
 class GradientDescentCLMAlgorithm(object):
@@ -23,7 +33,12 @@ class GradientDescentCLMAlgorithm(object):
         Value for checking the convergence of the optimization.
     """
 
-    def __init__(self, expert_ensemble, shape_model, eps=10**-5):
+    def __init__(
+        self,
+        expert_ensemble: CorrelationFilterExpertEnsemble,
+        shape_model: OrthoPDM,
+        eps: float = 10**-5,
+    ) -> None:
         # Set parameters
         self.expert_ensemble = expert_ensemble
         self.transform = shape_model
@@ -31,7 +46,7 @@ class GradientDescentCLMAlgorithm(object):
         # Perform pre-computations
         self._precompute()
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # Import multivariate normal distribution from scipy
         global multivariate_normal
         if multivariate_normal is None:
@@ -87,14 +102,18 @@ class ActiveShapeModel(GradientDescentCLMAlgorithm):
     """
 
     def __init__(
-        self, expert_ensemble, shape_model, gaussian_covariance=10, eps=10**-5
-    ):
+        self,
+        expert_ensemble: CorrelationFilterExpertEnsemble,
+        shape_model: OrthoPDM,
+        gaussian_covariance: int = 10,
+        eps: float = 10**-5,
+    ) -> None:
         self.gaussian_covariance = gaussian_covariance
         super(ActiveShapeModel, self).__init__(
             expert_ensemble=expert_ensemble, shape_model=shape_model, eps=eps
         )
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # Call super method
         super(ActiveShapeModel, self)._precompute()
 
@@ -109,13 +128,13 @@ class ActiveShapeModel(GradientDescentCLMAlgorithm):
 
     def run(
         self,
-        image,
-        initial_shape,
-        gt_shape=None,
-        max_iters=20,
-        return_costs=False,
-        map_inference=False,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+        map_inference: bool = False,
+    ) -> ParametricIterativeResult:
         r"""
         Execute the optimization algorithm.
 
@@ -173,11 +192,11 @@ class ActiveShapeModel(GradientDescentCLMAlgorithm):
             # Compute responses
             responses = self.expert_ensemble.predict_probability(image, target)
             # Approximate responses using isotropic Gaussian
-            max_indices = np.argmax(
+            flat_indices = np.argmax(
                 responses.reshape(responses.shape[:2] + (-1,)), axis=-1
             )
-            max_indices = np.unravel_index(max_indices, responses.shape)[-2:]
-            max_indices = np.hstack((max_indices[0], max_indices[1]))
+            rows, cols = np.unravel_index(flat_indices, responses.shape)[-2:]
+            max_indices = np.hstack((rows, cols))
             max_indices = max_indices[:, None, None, None, ...]
             max_indices -= self.half_search_shape
             gaussian_responses = self.mvn.pdf(max_indices + self.search_grid)
@@ -223,7 +242,7 @@ class ActiveShapeModel(GradientDescentCLMAlgorithm):
             gt_shape=gt_shape,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Active Shape Model Algorithm"
 
 
@@ -250,13 +269,19 @@ class RegularisedLandmarkMeanShift(GradientDescentCLMAlgorithm):
         Vision (IJCV), 91(2): 200-215, 2011.
     """
 
-    def __init__(self, expert_ensemble, shape_model, kernel_covariance=10, eps=10**-5):
+    def __init__(
+        self,
+        expert_ensemble: CorrelationFilterExpertEnsemble,
+        shape_model: OrthoPDM,
+        kernel_covariance: int = 10,
+        eps: float = 10**-5,
+    ) -> None:
         self.kernel_covariance = kernel_covariance
         super(RegularisedLandmarkMeanShift, self).__init__(
             expert_ensemble=expert_ensemble, shape_model=shape_model, eps=eps
         )
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # Call super method
         super(RegularisedLandmarkMeanShift, self)._precompute()
 
@@ -266,13 +291,13 @@ class RegularisedLandmarkMeanShift(GradientDescentCLMAlgorithm):
 
     def run(
         self,
-        image,
-        initial_shape,
-        gt_shape=None,
-        max_iters=20,
-        return_costs=False,
-        map_inference=False,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+        map_inference: bool = False,
+    ) -> ParametricIterativeResult:
         r"""
         Execute the optimization algorithm.
 
@@ -371,5 +396,5 @@ class RegularisedLandmarkMeanShift(GradientDescentCLMAlgorithm):
             gt_shape=gt_shape,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Regularised Landmark Mean Shift Algorithm"

@@ -1,9 +1,24 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 from menpo.base import name_of_callable
 from menpofit import checks
 from menpofit.fitter import MultiScaleParametricFitter
 
 from .algorithm import AlternatingRegularisedLandmarkMeanShift
 from .result import UnifiedAAMCLMResult
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpofit.unified_aam_clm.algorithm import UnifiedAlgorithm
+    from menpofit.unified_aam_clm.base import UnifiedAAMCLM
+    from menpofit.unified_aam_clm.result import UnifiedAAMCLMResult
+    from menpo.image.masked import MaskedImage
+    from menpo.shape.pointcloud import PointCloud
+    from menpo.transform.homogeneous.affine import Affine
+    from numpy.typing import NDArray
 
 
 class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
@@ -61,12 +76,12 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
 
     def __init__(
         self,
-        unified_aam_clm,
-        algorithm_cls=AlternatingRegularisedLandmarkMeanShift,
-        n_shape=None,
-        n_appearance=None,
-        sampling=None,
-    ):
+        unified_aam_clm: UnifiedAAMCLM,
+        algorithm_cls: type[UnifiedAlgorithm] = AlternatingRegularisedLandmarkMeanShift,
+        n_shape: float | None = None,
+        n_appearance: float | None = None,
+        sampling: int | NDArray[Any] | Sequence[Any] | None = None,
+    ) -> None:
         # Check parameters. The fitter works on its own trimmed copy of the
         # model: the one that was given is not changed
         unified_aam_clm = checks.trimmed_copy(
@@ -87,6 +102,7 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
             for k, interface in enumerate(interfaces)
         ]
 
+        assert self._model.reference_shape is not None  # set by training
         # Call superclass
         super(UnifiedAAMCLMFitter, self).__init__(
             scales=self._model.scales,
@@ -96,7 +112,7 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
         )
 
     @property
-    def unified_aam_clm(self):
+    def unified_aam_clm(self) -> UnifiedAAMCLM:
         r"""
         The trained unified AAM-CLM model.
 
@@ -104,7 +120,9 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
         """
         return self._model
 
-    def appearance_reconstructions(self, appearance_parameters, n_iters_per_scale):
+    def appearance_reconstructions(
+        self, appearance_parameters: list[NDArray[Any]], n_iters_per_scale: list[int]
+    ) -> list[Image]:
         r"""
         Method that generates the appearance reconstructions given a set of
         appearance parameters. This is to be combined with a
@@ -133,7 +151,9 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
             n_iters_per_scale=n_iters_per_scale,
         )
 
-    def warped_images(self, image, shapes):
+    def warped_images(
+        self, image: Image, shapes: list[PointCloud]
+    ) -> list[MaskedImage] | NDArray[Any]:
         r"""
         Given an input test image and a list of shapes, it warps the image
         into the shapes. This is useful for generating the warped images of a
@@ -155,7 +175,7 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
         return self.algorithms[-1].interface.warped_images(image=image, shapes=shapes)
 
     @property
-    def response_covariance(self):
+    def response_covariance(self) -> float:
         r"""
         Returns the covariance value of the desired Gaussian response used to
         train the ensemble of experts.
@@ -166,12 +186,12 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
 
     def _fitter_result(
         self,
-        image,
-        algorithm_results,
-        affine_transforms,
-        scale_transforms,
-        gt_shape=None,
-    ):
+        image: Image,
+        algorithm_results: Sequence[Any],
+        affine_transforms: list[Affine],
+        scale_transforms: Sequence[Any],
+        gt_shape: PointCloud | None = None,
+    ) -> UnifiedAAMCLMResult:
         r"""
         Function the creates the multi-scale fitting result object.
 
@@ -205,7 +225,7 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
             gt_shape=gt_shape,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         # Compute scale info strings
         scales_info = []
         lvl_str_tmplt = r"""  - Scale {}
@@ -221,7 +241,7 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
                     self._model.appearance_models[k].n_components,
                 )
             )
-        scales_info = "\n".join(scales_info)
+        scales_info_text = "\n".join(scales_info)
 
         cls_str = r"""{class_title}
   - Scales: {scales}
@@ -229,6 +249,6 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
     """.format(
             class_title=name_of_callable(self.algorithms[0]),
             scales=self.scales,
-            scales_info=scales_info,
+            scales_info=scales_info_text,
         )
         return self._model.__str__() + cls_str

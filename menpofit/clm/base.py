@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING, cast
+
 import warnings
 import numpy as np
 
@@ -18,7 +21,12 @@ from menpofit.builder import (
 from menpofit.modelinstance import OrthoPDM
 
 from .expert import CorrelationFilterExpertEnsemble
-from .expert.ensemble import ConvolutionBasedExpertEnsemble
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Sequence
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from numpy.typing import NDArray
 
 
 class CLM(object):
@@ -108,23 +116,27 @@ class CLM(object):
 
     def __init__(
         self,
-        images,
-        group=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1),
-        patch_shape=(17, 17),
-        patch_normalisation=no_op,
-        context_shape=(34, 34),
-        cosine_mask=True,
-        sample_offsets=None,
-        shape_model_cls=OrthoPDM,
-        expert_ensemble_cls=CorrelationFilterExpertEnsemble,
-        max_shape_components=None,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: Sequence[Any],
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[Any] | str = (0.5, 1),
+        patch_shape: Sequence[Any] = (17, 17),
+        patch_normalisation: Callable[..., Any] = no_op,
+        context_shape: Sequence[Any] = (34, 34),
+        cosine_mask: bool = True,
+        sample_offsets: NDArray[Any] | None = None,
+        shape_model_cls: Callable[..., OrthoPDM]
+        | Sequence[Callable[..., OrthoPDM]] = OrthoPDM,
+        expert_ensemble_cls: Callable[..., CorrelationFilterExpertEnsemble]
+        | Sequence[
+            Callable[..., CorrelationFilterExpertEnsemble]
+        ] = CorrelationFilterExpertEnsemble,
+        max_shape_components: float | None = None,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         self.scales = checks.check_scales(scales)
         n_scales = len(self.scales)
         self.diagonal = checks.check_diagonal(diagonal)
@@ -140,8 +152,8 @@ class CLM(object):
         self.context_shape = checks.check_patch_shape(context_shape, n_scales)
         self.cosine_mask = cosine_mask
         self.sample_offsets = sample_offsets
-        self.shape_models = []
-        self.expert_ensembles = []
+        self.shape_models: list[OrthoPDM] = []
+        self.expert_ensembles: list[CorrelationFilterExpertEnsemble] = []
 
         # Train CLM
         self._train(
@@ -149,11 +161,11 @@ class CLM(object):
         )
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         return "Constrained Local Model"
 
     @property
-    def n_scales(self):
+    def n_scales(self) -> int:
         """
         Returns the number of scales.
 
@@ -163,15 +175,16 @@ class CLM(object):
 
     def _train(
         self,
-        images,
-        increment=False,
-        group=None,
-        verbose=False,
-        shape_forgetting_factor=1.0,
-        batch_size=None,
-    ):
+        images: Sequence[Any],
+        increment: bool = False,
+        group: str | None = None,
+        verbose: bool = False,
+        shape_forgetting_factor: float = 1.0,
+        batch_size: int | None = None,
+    ) -> None:
         # If batch_size is not None, then we may have a generator, else we
         # assume we have a list.
+        image_batches: Iterable[Sequence[Image]]
         if batch_size is not None:
             # Create a generator of fixed sized batches. Will still work even
             # on an infinite list.
@@ -217,13 +230,14 @@ class CLM(object):
 
     def _train_batch(
         self,
-        image_batch,
-        increment=False,
-        group=None,
-        shape_forgetting_factor=1.0,
-        verbose=False,
-    ):
+        image_batch: Sequence[Any],
+        increment: bool = False,
+        group: str | None = None,
+        shape_forgetting_factor: float = 1.0,
+        verbose: bool = False,
+    ) -> None:
         # normalize images
+        assert self.reference_shape is not None  # set by _train
         image_batch = rescale_images_to_reference_shape(
             image_batch, group, self.reference_shape, verbose=verbose
         )
@@ -240,7 +254,7 @@ class CLM(object):
                 else:
                     prefix = "  - "
             else:
-                prefix = None
+                prefix = ""
 
             # Handle holistic features
             if i == 0 and self.holistic_features[i] == no_op:
@@ -307,12 +321,17 @@ class CLM(object):
             if verbose:
                 print_dynamic("{}Done\n".format(prefix))
 
-    def _build_shape_model(self, shapes, scale_index):
+    def _build_shape_model(self, shapes: Sequence[Any], scale_index: int) -> OrthoPDM:
         return self._shape_model_cls[scale_index](
             shapes, max_n_components=self.max_shape_components[scale_index]
         )
 
-    def _increment_shape_model(self, shapes, scale_index, forgetting_factor=None):
+    def _increment_shape_model(
+        self,
+        shapes: list[PointCloud],
+        scale_index: int,
+        forgetting_factor: float = 1.0,
+    ) -> None:
         self.shape_models[scale_index].increment(
             shapes,
             forgetting_factor=forgetting_factor,
@@ -321,12 +340,12 @@ class CLM(object):
 
     def increment(
         self,
-        images,
-        group=None,
-        shape_forgetting_factor=1.0,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: list[Image],
+        group: str | None = None,
+        shape_forgetting_factor: float = 1.0,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         r"""
         Method to increment the trained CLM with a new set of training images.
 
@@ -362,7 +381,11 @@ class CLM(object):
             batch_size=batch_size,
         )
 
-    def shape_instance(self, shape_weights=None, scale_index=-1):
+    def shape_instance(
+        self,
+        shape_weights: NDArray[Any] | list[float] | None = None,
+        scale_index: int = -1,
+    ) -> PointCloud:
         r"""
         Generates a novel shape instance given a set of shape weights. If no
         weights are provided, the mean shape is returned.
@@ -384,12 +407,13 @@ class CLM(object):
         if shape_weights is None:
             shape_weights = [0]
         sm = self.shape_models[scale_index].model
-        return sm.instance(shape_weights, normalized_weights=True)
+        return cast("PointCloud", sm.instance(shape_weights, normalized_weights=True))
 
-    def __str__(self):
+    def __str__(self) -> str:
         if self.diagonal is not None:
             diagonal = self.diagonal
         else:
+            assert self.reference_shape is not None  # set by training
             y, x = self.reference_shape.range()
             diagonal = np.sqrt(x**2 + y**2)
 
@@ -426,7 +450,7 @@ class CLM(object):
                     self.shape_models[k].n_global_parameters,
                 )
             )
-        scales_info = "\n".join(scales_info)
+        scales_info_text = "\n".join(scales_info)
 
         cls_str = r"""{class_title}
  - Images scaled to diagonal: {diagonal:.2f}
@@ -436,6 +460,6 @@ class CLM(object):
             class_title=self._str_title,
             diagonal=diagonal,
             scales=self.scales,
-            scales_info=scales_info,
+            scales_info=scales_info_text,
         )
         return cls_str

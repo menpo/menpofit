@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import dlib
 
 from menpo.visualize import print_dynamic
@@ -13,6 +16,12 @@ from .conversion import (
     dlib_full_object_detection_to_pointcloud,
     image_to_dlib_pixels,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpo.shape.graph import PointDirectedGraph
+    from menpo.shape.pointcloud import PointCloud
 
 
 class DlibAlgorithm(object):
@@ -46,15 +55,19 @@ class DlibAlgorithm(object):
         Number of iterations (cascades).
     """
 
-    def __init__(self, dlib_options, n_iterations=10):
-        self.dlib_model = None
+    def __init__(
+        self,
+        dlib_options: Any,  # dlib.shape_predictor_training_options
+        n_iterations: int = 10,
+    ) -> None:
+        self.dlib_model: Any = None  # dlib has no types
         self._n_iterations = n_iterations
         self.dlib_options = copy_dlib_options(dlib_options)
         # T from Kazemi paper - Total number of cascades
         self.dlib_options.cascade_depth = int(self.n_iterations)
 
     @property
-    def n_iterations(self):
+    def n_iterations(self) -> int:
         """
         Returns the number of iterations (cascades).
 
@@ -63,7 +76,7 @@ class DlibAlgorithm(object):
         return self._n_iterations
 
     @n_iterations.setter
-    def n_iterations(self, v):
+    def n_iterations(self, v: int) -> None:
         """
         Sets the number of iterations (cascades).
 
@@ -76,7 +89,14 @@ class DlibAlgorithm(object):
         # T from Kazemi paper - Total number of cascades
         self.dlib_options.cascade_depth = self._n_iterations
 
-    def train(self, images, gt_shapes, bounding_boxes, prefix="", verbose=False):
+    def train(
+        self,
+        images: Sequence[Image],
+        gt_shapes: Sequence[PointCloud],
+        bounding_boxes: Sequence[Sequence[PointDirectedGraph]],
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> Sequence[Sequence[PointDirectedGraph]]:
         r"""
         Train an algorithm.
 
@@ -143,7 +163,14 @@ class DlibAlgorithm(object):
 
         return bounding_boxes
 
-    def run(self, image, bounding_box, gt_shape=None, return_costs=False, **kwargs):
+    def run(
+        self,
+        image: Image,
+        bounding_box: PointDirectedGraph,
+        gt_shape: PointCloud | None = None,
+        return_costs: bool = False,
+        **kwargs: Any,
+    ) -> NonParametricIterativeResult:
         r"""
         Run the predictor to an image given an initial bounding box.
 

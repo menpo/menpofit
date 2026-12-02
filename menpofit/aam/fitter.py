@@ -1,9 +1,13 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 from copy import deepcopy
 
 from menpo.base import name_of_callable
 from menpo.transform import AlignmentUniformScale
-from menpo.image import BooleanImage
+from menpo.image import BooleanImage, MaskedImage
 
 from menpofit.fitter import MultiScaleParametricFitter, noisy_shape_from_bounding_box
 from menpofit.sdm import SupervisedDescentFitter
@@ -13,6 +17,16 @@ from menpofit.result import MultiScaleParametricIterativeResult
 from .algorithm.lk import WibergInverseCompositional
 from .algorithm.sd import ProjectOutNewton
 from .result import AAMResult
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from menpo.transform.homogeneous.affine import Affine
+    from menpofit.aam.algorithm.lk import LucasKanade
+    from menpofit.aam.base import AAM
+    from menpofit.sdm.algorithm.base import BaseSupervisedDescentAlgorithm
+    from numpy.typing import NDArray
 
 
 class AAMFitter(MultiScaleParametricFitter):
@@ -34,8 +48,9 @@ class AAMFitter(MultiScaleParametricFitter):
         The list of algorithm objects that will perform the fitting per scale.
     """
 
-    def __init__(self, aam, algorithms):
+    def __init__(self, aam: AAM, algorithms: Sequence[Any]) -> None:
         self._model = aam
+        assert aam.reference_shape is not None  # set when the AAM is trained
         # Call superclass
         super(AAMFitter, self).__init__(
             scales=aam.scales,
@@ -45,7 +60,7 @@ class AAMFitter(MultiScaleParametricFitter):
         )
 
     @property
-    def aam(self):
+    def aam(self) -> AAM:
         r"""
         The trained AAM model.
 
@@ -55,12 +70,12 @@ class AAMFitter(MultiScaleParametricFitter):
 
     def _fitter_result(
         self,
-        image,
-        algorithm_results,
-        affine_transforms,
-        scale_transforms,
-        gt_shape=None,
-    ):
+        image: Image,
+        algorithm_results: Sequence[Any],
+        affine_transforms: list[Affine],
+        scale_transforms: Sequence[Any],
+        gt_shape: PointCloud | None = None,
+    ) -> AAMResult:
         r"""
         Function the creates the multi-scale fitting result object.
 
@@ -158,12 +173,12 @@ class LucasKanadeAAMFitter(AAMFitter):
 
     def __init__(
         self,
-        aam,
-        lk_algorithm_cls=WibergInverseCompositional,
-        n_shape=None,
-        n_appearance=None,
-        sampling=None,
-    ):
+        aam: AAM,
+        lk_algorithm_cls: Callable[..., LucasKanade] = WibergInverseCompositional,
+        n_shape: Sequence[Any] | float | None = None,
+        n_appearance: Sequence[Any] | float | None = None,
+        sampling: int | NDArray[Any] | Sequence[Any] | None = None,
+    ) -> None:
         # Check parameters. The fitter works on its own trimmed copy of the AAM:
         # the one that was given is not changed
         aam = checks.trimmed_copy(
@@ -178,7 +193,9 @@ class LucasKanadeAAMFitter(AAMFitter):
         # Call superclass
         super(LucasKanadeAAMFitter, self).__init__(aam=aam, algorithms=algorithms)
 
-    def appearance_reconstructions(self, appearance_parameters, n_iters_per_scale):
+    def appearance_reconstructions(
+        self, appearance_parameters: list[NDArray[Any]], n_iters_per_scale: list[int]
+    ) -> list[Image] | list[NDArray[Any]]:
         r"""
         Method that generates the appearance reconstructions given a set of
         appearance parameters. This is to be combined with a :map:`AAMResult`
@@ -207,7 +224,9 @@ class LucasKanadeAAMFitter(AAMFitter):
             n_iters_per_scale=n_iters_per_scale,
         )
 
-    def warped_images(self, image, shapes):
+    def warped_images(
+        self, image: Image, shapes: list[PointCloud]
+    ) -> list[Image] | list[NDArray[Any]]:
         r"""
         Given an input test image and a list of shapes, it warps the image
         into the shapes. This is useful for generating the warped images of a
@@ -228,7 +247,7 @@ class LucasKanadeAAMFitter(AAMFitter):
         """
         return self.algorithms[-1].interface.warped_images(image=image, shapes=shapes)
 
-    def __str__(self):
+    def __str__(self) -> str:
         # Compute scale info strings
         scales_info = []
         lvl_str_tmplt = r"""   - Scale {}
@@ -244,7 +263,7 @@ class LucasKanadeAAMFitter(AAMFitter):
                     self.aam.appearance_models[k].n_components,
                 )
             )
-        scales_info = "\n".join(scales_info)
+        scales_info_text = "\n".join(scales_info)
 
         cls_str = r"""{class_title}
  - Scales: {scales}
@@ -252,7 +271,7 @@ class LucasKanadeAAMFitter(AAMFitter):
     """.format(
             class_title=self.algorithms[0].__str__(),
             scales=self.scales,
-            scales_info=scales_info,
+            scales_info=scales_info_text,
         )
         return self.aam.__str__() + cls_str
 
@@ -334,20 +353,23 @@ class SupervisedDescentAAMFitter(SupervisedDescentFitter):
 
     def __init__(
         self,
-        images,
-        aam,
-        group=None,
-        bounding_box_group_glob=None,
-        n_shape=None,
-        n_appearance=None,
-        sampling=None,
-        sd_algorithm_cls=ProjectOutNewton,
-        n_iterations=6,
-        n_perturbations=30,
-        perturb_from_gt_bounding_box=noisy_shape_from_bounding_box,
-        batch_size=None,
-        verbose=False,
-    ):
+        images: Sequence[Any],
+        aam: AAM,
+        group: str | None = None,
+        bounding_box_group_glob: str | None = None,
+        n_shape: float | None = None,
+        n_appearance: float | None = None,
+        sampling: int | NDArray[Any] | Sequence[Any] | None = None,
+        sd_algorithm_cls: Callable[..., BaseSupervisedDescentAlgorithm]
+        | Sequence[Callable[..., BaseSupervisedDescentAlgorithm]] = ProjectOutNewton,
+        n_iterations: int = 6,
+        n_perturbations: int = 30,
+        perturb_from_gt_bounding_box: Callable[
+            ..., PointCloud
+        ] = noisy_shape_from_bounding_box,
+        batch_size: int | None = None,
+        verbose: bool = False,
+    ) -> None:
         # The fitter works on its own trimmed copy of the AAM: the one that was
         # given is not changed
         self.aam = checks.trimmed_copy(
@@ -374,7 +396,7 @@ class SupervisedDescentAAMFitter(SupervisedDescentFitter):
             verbose=verbose,
         )
 
-    def _setup_algorithms(self):
+    def _setup_algorithms(self) -> None:
         interfaces = self.aam.build_fitter_interfaces(self._sampling)
         self.algorithms = [
             self._sd_algorithm_cls[j](interface, n_iterations=self.n_iterations[j])
@@ -383,12 +405,12 @@ class SupervisedDescentAAMFitter(SupervisedDescentFitter):
 
     def _fitter_result(
         self,
-        image,
-        algorithm_results,
-        affine_transforms,
-        scale_transforms,
-        gt_shape=None,
-    ):
+        image: Image,
+        algorithm_results: Sequence[Any],
+        affine_transforms: list[Affine],
+        scale_transforms: Sequence[Any],
+        gt_shape: PointCloud | None = None,
+    ) -> MultiScaleParametricIterativeResult:
         r"""
         Function the creates the multi-scale fitting result object.
 
@@ -422,7 +444,9 @@ class SupervisedDescentAAMFitter(SupervisedDescentFitter):
             gt_shape=gt_shape,
         )
 
-    def warped_images(self, image, shapes):
+    def warped_images(
+        self, image: Image, shapes: list[PointCloud]
+    ) -> list[Image] | list[NDArray[Any]]:
         r"""
         Given an input test image and a list of shapes, it warps the image
         into the shapes. This is useful for generating the warped images of a
@@ -444,8 +468,8 @@ class SupervisedDescentAAMFitter(SupervisedDescentFitter):
         """
         return self.algorithms[-1].interface.warped_images(image=image, shapes=shapes)
 
-    def __str__(self):
-        is_custom_perturb_func = (
+    def __str__(self) -> str:
+        is_custom_perturb_func: bool | str = (
             self._perturb_from_gt_bounding_box != noisy_shape_from_bounding_box
         )
         if is_custom_perturb_func:
@@ -460,7 +484,7 @@ class SupervisedDescentAAMFitter(SupervisedDescentFitter):
      - {} iterations"""
         for k, s in enumerate(self.scales):
             scales_info.append(lvl_str_tmplt.format(s, self.n_iterations[k]))
-        scales_info = "\n".join(scales_info)
+        scales_info_text = "\n".join(scales_info)
 
         cls_str = r"""Supervised Descent Method
  - Regression performed using the {reg_alg} algorithm
@@ -475,13 +499,15 @@ class SupervisedDescentAAMFitter(SupervisedDescentFitter):
             n_perturbations=self.n_perturbations,
             is_custom_perturb_func=is_custom_perturb_func,
             scales=self.scales,
-            scales_info=scales_info,
+            scales_info=scales_info_text,
         )
 
         return self.aam.__str__() + cls_str
 
 
-def holistic_sampling_from_scale(aam, scale=0.35):
+def holistic_sampling_from_scale(
+    aam: AAM, scale: float = 0.35
+) -> tuple[NDArray[Any], BooleanImage]:
     r"""
     Function that generates a sampling reference mask given a scale value.
 
@@ -501,6 +527,7 @@ def holistic_sampling_from_scale(aam, scale=0.35):
         The boolean image of the mask.
     """
     reference = aam.appearance_models[0].mean()
+    assert isinstance(reference, MaskedImage)  # holistic appearance model
     scaled_reference = reference.rescale(scale)
 
     t = AlignmentUniformScale(
@@ -519,7 +546,9 @@ def holistic_sampling_from_scale(aam, scale=0.35):
     return true_positions, BooleanImage(modified_mask[0])
 
 
-def holistic_sampling_from_step(aam, step=8):
+def holistic_sampling_from_step(
+    aam: AAM, step: int = 8
+) -> tuple[NDArray[Any], BooleanImage]:
     r"""
     Function that generates a sampling reference mask given a sampling step.
 
@@ -539,6 +568,7 @@ def holistic_sampling_from_step(aam, step=8):
         The boolean image of the mask.
     """
     reference = aam.appearance_models[0].mean()
+    assert isinstance(reference, MaskedImage)  # holistic appearance model
 
     n_true_pixels = reference.n_true_pixels()
     true_positions = np.zeros(n_true_pixels, dtype=bool)

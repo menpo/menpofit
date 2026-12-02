@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING, cast
+
 from functools import partial
 import numpy as np
 import warnings
@@ -22,8 +25,24 @@ from menpofit.result import (
     MultiScaleParametricIterativeResult,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpo.image.masked import MaskedImage
+    from menpo.shape.graph import PointDirectedGraph
+    from menpo.transform.base import Transform
+    from menpo.shape.pointcloud import PointCloud
+    from menpo.transform.homogeneous.similarity import Similarity
+    from menpofit.result import (
+        MultiScaleNonParametricIterativeResult,
+        MultiScaleParametricIterativeResult,
+    )
+    from collections.abc import Callable
+    from menpo.transform.homogeneous.affine import Affine
+    from menpo.transform.homogeneous.scale import NonUniformScale, UniformScale
 
-def raise_costs_warning(cls):
+
+def raise_costs_warning(cls: type | object) -> None:
     r"""
     Method for raising a warning in case the costs for a selected
     optimisation class cannot be computed.
@@ -40,12 +59,12 @@ def raise_costs_warning(cls):
 
 
 def noisy_alignment_similarity_transform(
-    source,
-    target,
-    noise_type="uniform",
-    noise_percentage=0.1,
-    allow_alignment_rotation=False,
-):
+    source: PointCloud,
+    target: PointCloud,
+    noise_type: str = "uniform",
+    noise_percentage: float | Sequence[float] = 0.1,
+    allow_alignment_rotation: bool = False,
+) -> Similarity:
     r"""
     Constructs and perturbs the optimal similarity transform between the source
     and target shapes by adding noise to its parameters.
@@ -77,37 +96,47 @@ def noisy_alignment_similarity_transform(
     if isinstance(noise_percentage, float):
         noise_percentage = [noise_percentage] * 3
     elif len(noise_percentage) == 1:
-        noise_percentage *= 3
+        noise_percentage = list(noise_percentage) * 3
 
     similarity = AlignmentSimilarity(source, target, rotation=allow_alignment_rotation)
 
     if noise_type == "gaussian":
-        s = noise_percentage[0] * (0.5 / 3) * np.random.randn(1)[0]
-        r = noise_percentage[1] * (180 / 3) * np.random.randn(1)[0]
-        t = noise_percentage[2] * (target.range() / 3) * np.random.randn(2)
+        scale_noise = noise_percentage[0] * (0.5 / 3) * np.random.randn(1)[0]
+        rotation_noise = noise_percentage[1] * (180 / 3) * np.random.randn(1)[0]
+        translation_noise = (
+            noise_percentage[2] * (target.range() / 3) * np.random.randn(2)
+        )
 
-        s = scale_about_centre(target, 1 + s)
-        r = rotate_ccw_about_centre(target, r)
-        t = Translation(t, source.n_dims)
+        s = scale_about_centre(target, 1 + scale_noise)
+        r = rotate_ccw_about_centre(target, rotation_noise)
+        t = Translation(translation_noise)
     elif noise_type == "uniform":
-        s = noise_percentage[0] * 0.5 * (2 * np.random.randn(1)[0] - 1)
-        r = noise_percentage[1] * 180 * (2 * np.random.rand(1)[0] - 1)
-        t = noise_percentage[2] * target.range() * (2 * np.random.rand(2) - 1)
+        scale_noise = noise_percentage[0] * 0.5 * (2 * np.random.randn(1)[0] - 1)
+        rotation_noise = noise_percentage[1] * 180 * (2 * np.random.rand(1)[0] - 1)
+        translation_noise = (
+            noise_percentage[2] * target.range() * (2 * np.random.rand(2) - 1)
+        )
 
-        s = scale_about_centre(target, 1.0 + s)
-        r = rotate_ccw_about_centre(target, r)
-        t = Translation(t, source.n_dims)
+        s = scale_about_centre(target, 1.0 + scale_noise)
+        r = rotate_ccw_about_centre(target, rotation_noise)
+        t = Translation(translation_noise)
     else:
         raise ValueError(
             "Unexpected noise type. Supported values are {gaussian, uniform}"
         )
 
-    return similarity.compose_after(t.compose_after(s.compose_after(r)))
+    return cast(
+        "Similarity", similarity.compose_after(t.compose_after(s.compose_after(r)))
+    )
 
 
 def noisy_target_alignment_transform(
-    source, target, alignment_transform_cls=AlignmentAffine, noise_std=0.1, **kwargs
-):
+    source: PointCloud,
+    target: PointCloud,
+    alignment_transform_cls: Callable[..., Transform] = AlignmentAffine,
+    noise_std: float = 0.1,
+    **kwargs: Any,
+) -> Transform:
     r"""
     Constructs the optimal alignment transform between the source and a noisy
     version of the target obtained by adding white noise to each of its points.
@@ -136,12 +165,12 @@ def noisy_target_alignment_transform(
 
 
 def noisy_shape_from_bounding_box(
-    shape,
-    bounding_box,
-    noise_type="uniform",
-    noise_percentage=0.05,
-    allow_alignment_rotation=False,
-):
+    shape: PointCloud,
+    bounding_box: PointDirectedGraph,
+    noise_type: str = "uniform",
+    noise_percentage: float | Sequence[float] = 0.05,
+    allow_alignment_rotation: bool = False,
+) -> PointCloud:
     r"""
     Constructs and perturbs the optimal similarity transform between the bounding
     box of the source shape and the target bounding box, by adding noise to its
@@ -183,12 +212,12 @@ def noisy_shape_from_bounding_box(
 
 
 def noisy_shape_from_shape(
-    reference_shape,
-    shape,
-    noise_type="uniform",
-    noise_percentage=0.05,
-    allow_alignment_rotation=False,
-):
+    reference_shape: PointCloud,
+    shape: PointDirectedGraph,
+    noise_type: str = "uniform",
+    noise_percentage: float | Sequence[float] = 0.05,
+    allow_alignment_rotation: bool = False,
+) -> PointCloud:
     r"""
     Constructs and perturbs the optimal similarity transform between the
     provided reference shape and the target shape, by adding noise to its
@@ -229,8 +258,11 @@ def noisy_shape_from_shape(
 
 
 def align_shape_with_bounding_box(
-    shape, bounding_box, alignment_transform_cls=AlignmentSimilarity, **kwargs
-):
+    shape: PointCloud,
+    bounding_box: PointDirectedGraph,
+    alignment_transform_cls: Callable[..., Transform] = AlignmentSimilarity,
+    **kwargs: Any,
+) -> PointCloud:
     r"""
     Aligns the provided shape with the bounding box using a particular alignment
     transform.
@@ -275,24 +307,30 @@ class MultiScaleNonParametricFitter(object):
         The list of algorithm objects that will perform the fitting per scale.
     """
 
-    def __init__(self, scales, reference_shape, holistic_features, algorithms):
+    def __init__(
+        self,
+        scales: Sequence[float],
+        reference_shape: PointCloud | None,
+        holistic_features: Sequence[Callable[[Image], Image]],
+        algorithms: Sequence[Any],
+    ) -> None:
         self._scales = scales
         self._reference_shape = reference_shape
         self._holistic_features = holistic_features
-        self.algorithms = algorithms
+        self.algorithms: list[Any] = list(algorithms)
 
     @property
-    def scales(self):
+    def scales(self) -> list[float]:
         r"""
         The scale value of each scale in ascending order, i.e. from lowest to
         highest scale.
 
         :type: `list` of `int` or `float`
         """
-        return self._scales
+        return list(self._scales)
 
     @property
-    def n_scales(self):
+    def n_scales(self) -> int:
         r"""
         Returns the number of scales.
 
@@ -301,7 +339,7 @@ class MultiScaleNonParametricFitter(object):
         return len(self.scales)
 
     @property
-    def reference_shape(self):
+    def reference_shape(self) -> PointCloud | None:
         r"""
         The reference shape that is used to normalise the size of an input image
         so that the scale of its initial fitting shape matches the scale of this
@@ -312,16 +350,27 @@ class MultiScaleNonParametricFitter(object):
         return self._reference_shape
 
     @property
-    def holistic_features(self):
+    def holistic_features(self) -> list[Callable[[Image], Image]]:
         r"""
         The features that are extracted from the input image at each scale in
         ascending order, i.e. from lowest to highest scale.
 
         :type: `list` of `closure`
         """
-        return self._holistic_features
+        return list(self._holistic_features)
 
-    def _prepare_image(self, image, initial_shape, gt_shape=None):
+    def _prepare_image(
+        self,
+        image: Image | MaskedImage,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+    ) -> tuple[
+        list[Image],
+        list[PointCloud],
+        list[PointCloud] | None,
+        list[Affine],
+        list[UniformScale | NonUniformScale],
+    ]:
         r"""
         Function the performs pre-processing on the image to be fitted. This
         involves the following steps:
@@ -367,6 +416,7 @@ class MultiScaleNonParametricFitter(object):
 
         # Rescale image wrt the scale factor between reference_shape and
         # initial_shape
+        assert self.reference_shape is not None  # set by training
         tmp_image = image.rescale_to_pointcloud(
             self.reference_shape, group="__initial_shape"
         )
@@ -378,8 +428,8 @@ class MultiScaleNonParametricFitter(object):
         #     2. Rescale image
         #     3. Save affine transform, scale transform and final image
         images = []
-        affine_transforms = []
-        scale_transforms = []
+        affine_transforms: list[Affine] = []
+        scale_transforms: list[UniformScale | NonUniformScale] = []
         for i in range(self.n_scales):
             # Extract features
             if i == 0 or self.holistic_features[i] != self.holistic_features[i - 1]:
@@ -407,8 +457,12 @@ class MultiScaleNonParametricFitter(object):
             # Rescale images according to scales
             if self.scales[i] != 1:
                 # Scale feature images only if scale is different than 1
-                scaled_image, scale_transform = feature_image.rescale(
+                scaled_image, rescale_transform = feature_image.rescale(
                     self.scales[i], return_transform=True
+                )
+                # menpo types the transform of a rescale as a plain Transform
+                scale_transform = cast(
+                    "UniformScale | NonUniformScale", rescale_transform
                 )
             else:
                 # Otherwise the image remains the same and the transform is the
@@ -440,15 +494,15 @@ class MultiScaleNonParametricFitter(object):
 
     def _fit(
         self,
-        images,
-        initial_shape,
-        affine_transforms,
-        scale_transforms,
-        gt_shapes=None,
-        max_iters=20,
-        return_costs=False,
-        **kwargs,
-    ):
+        images: Sequence[Image],
+        initial_shape: PointDirectedGraph | PointCloud,
+        affine_transforms: list[Affine],
+        scale_transforms: Sequence[UniformScale | NonUniformScale],
+        gt_shapes: Sequence[PointCloud] | None = None,
+        max_iters: int | Sequence[int] = 20,
+        return_costs: bool = False,
+        **kwargs: Any,
+    ) -> list[Any]:
         r"""
         Function the applies the multi-scale fitting procedure on an image, given
         the initial shape.
@@ -489,7 +543,7 @@ class MultiScaleNonParametricFitter(object):
             The list of fitting result per scale.
         """
         # Check max iters
-        max_iters = checks.check_max_iters(max_iters, self.n_scales)
+        max_iters_per_scale = checks.check_max_iters(max_iters, self.n_scales)
 
         # Set initial and ground truth shapes
         shape = initial_shape
@@ -507,7 +561,7 @@ class MultiScaleNonParametricFitter(object):
                 images[i],
                 shape,
                 gt_shape=gt_shape,
-                max_iters=max_iters[i],
+                max_iters=max_iters_per_scale[i],
                 return_costs=return_costs,
                 **kwargs,
             )
@@ -564,12 +618,12 @@ class MultiScaleNonParametricFitter(object):
 
     def _fitter_result(
         self,
-        image,
-        algorithm_results,
-        affine_transforms,
-        scale_transforms,
-        gt_shape=None,
-    ):
+        image: Image,
+        algorithm_results: Sequence[Any],
+        affine_transforms: list[Affine],
+        scale_transforms: Sequence[UniformScale | NonUniformScale],
+        gt_shape: PointCloud | None = None,
+    ) -> MultiScaleNonParametricIterativeResult:
         r"""
         Function the creates the multi-scale fitting result object.
 
@@ -605,13 +659,13 @@ class MultiScaleNonParametricFitter(object):
 
     def fit_from_shape(
         self,
-        image,
-        initial_shape,
-        max_iters=20,
-        gt_shape=None,
-        return_costs=False,
-        **kwargs,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        max_iters: int | list[int] = 20,
+        gt_shape: PointCloud | None = None,
+        return_costs: bool = False,
+        **kwargs: Any,
+    ) -> MultiScaleNonParametricIterativeResult:
         r"""
         Fits the multi-scale fitter to an image given an initial shape.
 
@@ -681,13 +735,13 @@ class MultiScaleNonParametricFitter(object):
 
     def fit_from_bb(
         self,
-        image,
-        bounding_box,
-        max_iters=20,
-        gt_shape=None,
-        return_costs=False,
-        **kwargs,
-    ):
+        image: Image,
+        bounding_box: PointDirectedGraph,
+        max_iters: int | list[int] = 20,
+        gt_shape: PointCloud | None = None,
+        return_costs: bool = False,
+        **kwargs: Any,
+    ) -> MultiScaleNonParametricIterativeResult:
         r"""
         Fits the multi-scale fitter to an image given an initial bounding box.
 
@@ -722,6 +776,7 @@ class MultiScaleNonParametricFitter(object):
             The multi-scale fitting result containing the result of the fitting
             procedure.
         """
+        assert self.reference_shape is not None  # set by training
         initial_shape = align_shape_with_bounding_box(
             self.reference_shape, bounding_box
         )
@@ -763,7 +818,13 @@ class MultiScaleParametricFitter(MultiScaleNonParametricFitter):
         The list of algorithm objects that will perform the fitting per scale.
     """
 
-    def __init__(self, scales, reference_shape, holistic_features, algorithms):
+    def __init__(
+        self,
+        scales: Sequence[float],
+        reference_shape: PointCloud,
+        holistic_features: Sequence[Callable[[Image], Image]],
+        algorithms: Sequence[Any],
+    ) -> None:
         super(MultiScaleParametricFitter, self).__init__(
             scales=scales,
             reference_shape=reference_shape,
@@ -773,12 +834,12 @@ class MultiScaleParametricFitter(MultiScaleNonParametricFitter):
 
     def _fitter_result(
         self,
-        image,
-        algorithm_results,
-        affine_transforms,
-        scale_transforms,
-        gt_shape=None,
-    ):
+        image: Image,
+        algorithm_results: Sequence[Any],
+        affine_transforms: list[Affine],
+        scale_transforms: Sequence[UniformScale | NonUniformScale],
+        gt_shape: PointCloud | None = None,
+    ) -> MultiScaleParametricIterativeResult:
         r"""
         Function the creates the multi-scale fitting result object.
 
@@ -814,13 +875,13 @@ class MultiScaleParametricFitter(MultiScaleNonParametricFitter):
 
 
 def generate_perturbations_from_gt(
-    images,
-    n_perturbations,
-    perturb_func,
-    gt_group=None,
-    bb_group_glob=None,
-    verbose=False,
-):
+    images: list[Image],
+    n_perturbations: int,
+    perturb_func: Callable[..., Any],
+    gt_group: str | None = None,
+    bb_group_glob: str | None = None,
+    verbose: bool = False,
+) -> Callable[..., Any]:
     """
     Function that returns a callable that generates perturbations of the bounding
     boxes of the provided images.
@@ -850,7 +911,7 @@ def generate_perturbations_from_gt(
         n_bbs = 1
     else:
 
-        def bb_glob(im):
+        def bb_glob(im: Image) -> list[PointDirectedGraph]:
             return [
                 v.bounding_box() for _, v in im.landmarks.items_matching(bb_group_glob)
             ]

@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, cast, TYPE_CHECKING
+
 import warnings
 import numpy as np
 from scipy.stats import multivariate_normal
@@ -13,7 +16,6 @@ from menpo.shape import (
     Tree,
     PointTree,
     PointDirectedGraph,
-    PointUndirectedGraph,
 )
 
 from menpofit import checks
@@ -28,6 +30,24 @@ from menpofit.builder import (
     MenpoFitBuilderWarning,
     compute_reference_shape,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Sequence
+    from menpo.shape import PointCloud
+    from menpo.visualize.base import Renderer
+    from numpy.typing import DTypeLike, NDArray
+    from menpo.model.gmrf import GMRFModel
+    from menpo.shape.graph import Tree, UndirectedGraph
+    from menpofit.modelinstance import OrthoPDM
+    from menpo.visualize.types import (
+        Colours,
+        FigureId,
+        FigureSize,
+        FontName,
+        FontWeight,
+        MarkerStyle,
+    )
+    from menpo.image.base import Image
 
 
 class GenerativeAPS(object):
@@ -133,67 +153,74 @@ class GenerativeAPS(object):
 
     def __init__(
         self,
-        images,
-        group=None,
-        appearance_graph=None,
-        shape_graph=None,
-        deformation_graph=None,
-        holistic_features=no_op,
-        reference_shape=None,
-        diagonal=None,
-        scales=(0.5, 1.0),
-        patch_shape=(17, 17),
-        patch_normalisation=no_op,
-        use_procrustes=True,
-        precision_dtype=np.float32,
-        max_shape_components=None,
-        n_appearance_components=None,
-        can_be_incremented=False,
-        verbose=False,
-        batch_size=None,
-    ):
+        images: Iterable[Image],
+        group: str | None = None,
+        appearance_graph: UndirectedGraph
+        | Sequence[UndirectedGraph | None]
+        | None = None,
+        shape_graph: UndirectedGraph | Sequence[UndirectedGraph | None] | None = None,
+        deformation_graph: DirectedGraph | Sequence[DirectedGraph | None] | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        reference_shape: PointCloud | None = None,
+        diagonal: float | None = None,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        patch_shape: tuple[int, int] | Sequence[tuple[int, int]] = (17, 17),
+        patch_normalisation: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        use_procrustes: bool = True,
+        precision_dtype: DTypeLike = np.float32,
+        max_shape_components: float | Sequence[float | None] | None = None,
+        n_appearance_components: int | Sequence[int | None] | None = None,
+        can_be_incremented: bool = False,
+        verbose: bool = False,
+        batch_size: int | None = None,
+    ) -> None:
         # Check parameters
         checks.check_diagonal(diagonal)
-        scales = checks.check_scales(scales)
-        n_scales = len(scales)
-        holistic_features = checks.check_callable(holistic_features, n_scales)
-        patch_shape = checks.check_patch_shape(patch_shape, n_scales)
-        patch_normalisation = checks.check_callable(patch_normalisation, n_scales)
-        max_shape_components = checks.check_max_components(
-            max_shape_components, n_scales, "max_shape_components"
-        )
-        n_appearance_components = checks.check_max_components(
-            n_appearance_components, n_scales, "n_appearance_components"
-        )
+        scales_list = checks.check_scales(scales)
+        n_scales = len(scales_list)
 
         # Assign attributes
         self.diagonal = diagonal
-        self.scales = scales
-        self.holistic_features = holistic_features
-        self.patch_shape = patch_shape
-        self.patch_normalisation = patch_normalisation
+        self.scales: list[float] = scales_list
+        self.holistic_features: list[Callable[..., Any]] = checks.check_callable(
+            holistic_features, n_scales
+        )
+        self.patch_shape: list[tuple[int, int]] = checks.check_patch_shape(
+            patch_shape, n_scales
+        )
+        self.patch_normalisation: list[Callable[..., Any]] = checks.check_callable(
+            patch_normalisation, n_scales
+        )
         self.reference_shape = reference_shape
         self.use_procrustes = use_procrustes
         self.is_incremental = can_be_incremented
         self.precision_dtype = precision_dtype
-        self.max_shape_components = max_shape_components
-        self.n_appearance_components = n_appearance_components
+        self.max_shape_components: list[float | None] = checks.check_max_components(
+            max_shape_components, n_scales, "max_shape_components"
+        )
+        # the GMRF takes a number of components, not a variance ratio
+        self.n_appearance_components: list[int | None] = cast(
+            "list[int | None]",
+            checks.check_max_components(
+                n_appearance_components, n_scales, "n_appearance_components"
+            ),
+        )
 
         # Check provided graphs
-        self.appearance_graph = checks.check_graph(
+        self.appearance_graph: list[UndirectedGraph | None] = checks.check_graph(
             appearance_graph, UndirectedGraph, "appearance_graph", n_scales
         )
-        self.shape_graph = checks.check_graph(
+        self.shape_graph: list[UndirectedGraph | None] = checks.check_graph(
             shape_graph, UndirectedGraph, "shape_graph", n_scales
         )
-        self.deformation_graph = checks.check_graph(
+        self.deformation_graph: list[DirectedGraph | None] = checks.check_graph(
             deformation_graph, [DirectedGraph, Tree], "deformation_graph", n_scales
         )
 
         # Initialize models' lists
-        self.shape_models = []
-        self.appearance_models = []
-        self.deformation_models = []
+        self.shape_models: list[OrthoPDM] = []
+        self.appearance_models: list[GMRFModel] = []
+        self.deformation_models: list[GMRFModel] = []
 
         # Train APS
         self._train(
@@ -201,14 +228,19 @@ class GenerativeAPS(object):
         )
 
     def _train(
-        self, images, increment=False, group=None, batch_size=None, verbose=False
-    ):
+        self,
+        images: Iterable[Image],
+        increment: bool = False,
+        group: str | None = None,
+        batch_size: int | None = None,
+        verbose: bool = False,
+    ) -> None:
         # If batch_size is not None, then we may have a generator, else we
         # assume we have a list.
         if batch_size is not None:
             # Create a generator of fixed sized batches. Will still work even
             # on an infinite list.
-            image_batches = batch(images, batch_size)
+            image_batches: Iterable[Sequence[Image]] = batch(images, batch_size)
         else:
             image_batches = [list(images)]
 
@@ -244,8 +276,15 @@ class GenerativeAPS(object):
                 image_batch, increment=increment, group=group, verbose=verbose
             )
 
-    def _train_batch(self, image_batch, increment=False, group=None, verbose=False):
+    def _train_batch(
+        self,
+        image_batch: Sequence[Image],
+        increment: bool = False,
+        group: str | None = None,
+        verbose: bool = False,
+    ) -> None:
         # Rescale to existing reference shape
+        assert self.reference_shape is not None  # set in _train
         image_batch = rescale_images_to_reference_shape(
             image_batch, group, self.reference_shape, verbose=verbose
         )
@@ -274,7 +313,7 @@ class GenerativeAPS(object):
                 else:
                     scale_prefix = "  - "
             else:
-                scale_prefix = None
+                scale_prefix = ""
 
             # Handle holistic features
             if j == 0 and self.holistic_features[j] == no_op:
@@ -335,7 +374,9 @@ class GenerativeAPS(object):
             if not increment:
                 self.deformation_models.append(
                     self._build_deformation_model(
-                        deformation_shapes, self.deformation_graph[j], verbose=verbose
+                        deformation_shapes,
+                        self._get_deformation_graph(j),
+                        verbose=verbose,
                     )
                 )
             else:
@@ -372,7 +413,13 @@ class GenerativeAPS(object):
             if verbose:
                 print_dynamic("{}Done\n".format(scale_prefix))
 
-    def increment(self, images, group=None, batch_size=None, verbose=False):
+    def increment(
+        self,
+        images: list[Image],
+        group: str | None = None,
+        batch_size: int | None = None,
+        verbose: bool = False,
+    ) -> None:
         r"""
         Method that incrementally updates the APS model with a new batch of
         training images.
@@ -399,8 +446,12 @@ class GenerativeAPS(object):
         )
 
     def _build_shape_model(
-        self, shapes, shape_graph, max_shape_components, verbose=False
-    ):
+        self,
+        shapes: Sequence[PointCloud],
+        shape_graph: UndirectedGraph | None,
+        max_shape_components: float | None,
+        verbose: bool = False,
+    ) -> OrthoPDM:
         # if the provided graph is None, then apply PCA, else use the GMRF
         if shape_graph is not None:
             pca_model = GMRFModel(
@@ -417,7 +468,12 @@ class GenerativeAPS(object):
         else:
             return OrthoPDM(shapes, max_n_components=max_shape_components)
 
-    def _build_deformation_model(self, shapes, deformation_graph, verbose=False):
+    def _build_deformation_model(
+        self,
+        shapes: Sequence[PointCloud],
+        deformation_graph: DirectedGraph,
+        verbose: bool = False,
+    ) -> GMRFModel:
         return GMRFModel(
             shapes,
             deformation_graph,
@@ -430,8 +486,12 @@ class GenerativeAPS(object):
         )
 
     def _build_appearance_model(
-        self, images, appearance_graph, n_appearance_components, verbose=False
-    ):
+        self,
+        images: Sequence[Image],
+        appearance_graph: UndirectedGraph | None,
+        n_appearance_components: int | None,
+        verbose: bool = False,
+    ) -> GMRFModel:
         if appearance_graph is not None:
             return GMRFModel(
                 images,
@@ -449,8 +509,12 @@ class GenerativeAPS(object):
             )
 
     def _increment_appearance_model(
-        self, images, appearance_graph, appearance_model, verbose=False
-    ):
+        self,
+        images: Sequence[Image],
+        appearance_graph: UndirectedGraph | None,
+        appearance_model: GMRFModel,
+        verbose: bool = False,
+    ) -> None:
         if appearance_graph is not None:
             appearance_model.increment_inplace(images, verbose=verbose)
         else:
@@ -458,18 +522,30 @@ class GenerativeAPS(object):
                 "The full appearance model is not implemented yet."
             )
 
-    def _warp_images(self, images, shapes, scale_index, prefix, verbose):
+    def _warp_images(
+        self,
+        images: Sequence[Image],
+        shapes: Sequence[PointCloud],
+        scale_index: int,
+        prefix: str,
+        verbose: bool,
+    ) -> list[Image]:
         return extract_patches(
-            images,
-            shapes,
+            list(images),
+            list(shapes),
             self.patch_shape[scale_index],
             normalise_function=self.patch_normalisation[scale_index],
             prefix=prefix,
             verbose=verbose,
         )
 
+    def _get_deformation_graph(self, scale_index: int) -> DirectedGraph:
+        graph = self.deformation_graph[scale_index]
+        assert graph is not None  # computed (minimum spanning tree) when training
+        return graph
+
     @property
-    def n_scales(self):
+    def n_scales(self) -> int:
         """
         Returns the number of scales.
 
@@ -478,7 +554,7 @@ class GenerativeAPS(object):
         return len(self.scales)
 
     @property
-    def _str_title(self):
+    def _str_title(self) -> str:
         r"""
         Returns a string containing name of the model.
 
@@ -486,7 +562,12 @@ class GenerativeAPS(object):
         """
         return "Generative Active Pictorial Structures"
 
-    def instance(self, shape_weights=None, scale_index=-1, as_graph=False):
+    def instance(
+        self,
+        shape_weights: list[float] | NDArray[Any] | None = None,
+        scale_index: int = -1,
+        as_graph: bool = False,
+    ) -> PointCloud:
         r"""
         Generates an instance of the shape model.
 
@@ -506,22 +587,25 @@ class GenerativeAPS(object):
         if shape_weights is None:
             shape_weights = [0]
         sm = self.shape_models[scale_index].model
-        shape_instance = sm.instance(shape_weights, normalized_weights=True)
+        # the shape model is built from point clouds
+        shape_instance = cast(
+            "PointCloud", sm.instance(shape_weights, normalized_weights=True)
+        )
         if as_graph:
-            if isinstance(self.deformation_graph[scale_index], Tree):
+            graph = self._get_deformation_graph(scale_index)
+            if isinstance(graph, Tree):
                 shape_instance = PointTree(
-                    shape_instance.points,
-                    self.deformation_graph[scale_index].adjacency_matrix,
-                    self.deformation_graph[scale_index].root_vertex,
+                    shape_instance.points, graph.adjacency_matrix, graph.root_vertex
                 )
             else:
                 shape_instance = PointDirectedGraph(
-                    shape_instance.points,
-                    self.deformation_graph[scale_index].adjacency_matrix,
+                    shape_instance.points, graph.adjacency_matrix
                 )
         return shape_instance
 
-    def random_instance(self, scale_index=-1, as_graph=False):
+    def random_instance(
+        self, scale_index: int = -1, as_graph: bool = False
+    ) -> PointCloud:
         r"""
         Generates a random instance of the APS.
 
@@ -539,34 +623,34 @@ class GenerativeAPS(object):
 
     def view_deformation_model(
         self,
-        scale_index=-1,
-        n_std=2,
-        render_colour_bar=False,
-        colour_map="jet",
-        image_view=True,
-        figure_id=None,
-        new_figure=False,
-        render_graph_lines=True,
-        graph_line_colour="b",
-        graph_line_style="-",
-        graph_line_width=1.0,
-        ellipse_line_colour="r",
-        ellipse_line_style="-",
-        ellipse_line_width=1.0,
-        render_markers=True,
-        marker_style="o",
-        marker_size=5,
-        marker_face_colour="k",
-        marker_edge_colour="k",
-        marker_edge_width=1.0,
-        render_axes=False,
-        axes_font_name="sans-serif",
-        axes_font_size=10,
-        axes_font_style="normal",
-        axes_font_weight="normal",
-        crop_proportion=0.1,
-        figure_size=(7, 7),
-    ):
+        scale_index: int = -1,
+        n_std: float = 2,
+        render_colour_bar: bool = False,
+        colour_map: str = "jet",
+        image_view: bool = True,
+        figure_id: FigureId | None = None,
+        new_figure: bool = False,
+        render_graph_lines: bool = True,
+        graph_line_colour: Colours | None = "b",
+        graph_line_style: str = "-",
+        graph_line_width: float = 1.0,
+        ellipse_line_colour: Colours = "r",
+        ellipse_line_style: str = "-",
+        ellipse_line_width: float = 1.0,
+        render_markers: bool = True,
+        marker_style: MarkerStyle = "o",
+        marker_size: int = 5,
+        marker_face_colour: Colours = "k",
+        marker_edge_colour: Colours = "k",
+        marker_edge_width: float = 1.0,
+        render_axes: bool = False,
+        axes_font_name: FontName = "sans-serif",
+        axes_font_size: int = 10,
+        axes_font_style: str = "normal",
+        axes_font_weight: FontWeight = "normal",
+        crop_proportion: float = 0.1,
+        figure_size: FigureSize = (7, 7),
+    ) -> Renderer:
         r"""
         Visualize the deformation model by plotting a Gaussian ellipsis per
         graph edge.
@@ -671,8 +755,13 @@ class GenerativeAPS(object):
         """
         from menpo.visualize import plot_gaussian_ellipses
 
-        mean_shape = self.shape_models[scale_index].model.mean().points
-        deformation_graph = self.deformation_graph[scale_index]
+        mean_shape = cast(
+            "PointCloud", self.shape_models[scale_index].model.mean()
+        ).points
+        deformation_graph = self._get_deformation_graph(scale_index)
+        precision = self.deformation_models[scale_index].precision
+        # the deformation model is built dense
+        assert isinstance(precision, np.ndarray)
 
         # get covariance matrices
         covariances = []
@@ -686,13 +775,9 @@ class GenerativeAPS(object):
             means.append(mean_shape[child, :])
 
             # relative location cov
-            s1 = -self.deformation_models[scale_index].precision[2 * child, 2 * parent]
-            s2 = -self.deformation_models[scale_index].precision[
-                2 * child + 1, 2 * parent + 1
-            ]
-            s3 = -self.deformation_models[scale_index].precision[
-                2 * child, 2 * parent + 1
-            ]
+            s1 = -precision[2 * child, 2 * parent]
+            s2 = -precision[2 * child + 1, 2 * parent + 1]
+            s3 = -precision[2 * child, 2 * parent + 1]
             covariances.append(np.linalg.inv(np.array([[s1, s3], [s3, s2]])))
 
         # plot deformation graph
@@ -778,17 +863,22 @@ class GenerativeAPS(object):
 
         return renderer
 
-    def __str__(self):
+    def __str__(self) -> str:
         return _aps_str(self)
 
 
-def _compute_minimum_spanning_tree(shapes, root_vertex=0, prefix="", verbose=False):
+def _compute_minimum_spanning_tree(
+    shapes: Sequence[PointCloud],
+    root_vertex: int = 0,
+    prefix: str = "",
+    verbose: bool = False,
+) -> Tree:
     # initialize weights matrix
     n_vertices = shapes[0].n_points
     weights = np.zeros((n_vertices, n_vertices))
 
     # print progress if requested
-    range1 = range(n_vertices - 1)
+    range1: Iterable[int] = range(n_vertices - 1)
     if verbose:
         range1 = print_progress(
             range1,
@@ -829,10 +919,11 @@ def _compute_minimum_spanning_tree(shapes, root_vertex=0, prefix="", verbose=Fal
     return complete_graph.minimum_spanning_tree(root_vertex)
 
 
-def _aps_str(aps):
+def _aps_str(aps: GenerativeAPS) -> str:
     if aps.diagonal is not None:
         diagonal = aps.diagonal
     else:
+        assert aps.reference_shape is not None  # set by training
         y, x = aps.reference_shape.range()
         diagonal = np.sqrt(x**2 + y**2)
 
@@ -878,7 +969,7 @@ def _aps_str(aps):
                 aps.deformation_models[k].graph.__str__(),
             )
         )
-    scales_info = "\n".join(scales_info)
+    scales_info_text = "\n".join(scales_info)
 
     cls_str = r"""{class_title}
  - Images scaled to diagonal: {diagonal:.2f}
@@ -888,6 +979,6 @@ def _aps_str(aps):
         class_title=aps._str_title,
         diagonal=diagonal,
         scales=aps.scales,
-        scales_info=scales_info,
+        scales_info=scales_info_text,
     )
     return cls_str

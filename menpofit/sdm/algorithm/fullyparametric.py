@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 from functools import partial
 
@@ -20,6 +24,15 @@ from .base import (
     fit_parametric_shape,
 )
 
+if TYPE_CHECKING:
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from collections.abc import Callable
+    from menpo.model.pca import PCAVectorModel
+    from menpofit.differentiable import ParametricWarp
+    from menpofit.result import ParametricIterativeResult
+    from numpy.typing import NDArray
+
 
 class FullyParametricSDAlgorithm(BaseSupervisedDescentAlgorithm):
     r"""
@@ -35,34 +48,52 @@ class FullyParametricSDAlgorithm(BaseSupervisedDescentAlgorithm):
         The class to be used for building the appearance model.
     """
 
-    def __init__(self, shape_model_cls=OrthoPDM, appearance_model_cls=PCAVectorModel):
+    def __init__(
+        self,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        appearance_model_cls: Callable[[NDArray[Any]], PCAVectorModel] = PCAVectorModel,
+    ) -> None:
         super(FullyParametricSDAlgorithm, self).__init__()
         self.regressors = []
         self.shape_model_cls = shape_model_cls
         self.appearance_model_cls = appearance_model_cls
-        self.appearance_model = None
-        self.shape_model = None
+        self.appearance_model: PCAVectorModel | None = None
+        self.shape_model: ParametricWarp | None = None
 
     @property
-    def _multi_scale_fitter_result(self):
+    def _multi_scale_fitter_result(self) -> type[MultiScaleParametricIterativeResult]:
         # The result class to be used by a multi-scale fitter
         return MultiScaleParametricIterativeResult
 
-    def _compute_delta_x(self, gt_shapes, current_shapes):
+    def _compute_delta_x(
+        self, gt_shapes: list[PointCloud], current_shapes: list[list[PointCloud]]
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         # This is called first - so train shape model here
         if self.shape_model is None:
             self.shape_model = self.shape_model_cls(gt_shapes)
 
         return compute_parametric_delta_x(gt_shapes, current_shapes, self.shape_model)
 
-    def _update_estimates(self, estimated_delta_x, delta_x, gt_x, current_shapes):
+    def _update_estimates(
+        self,
+        estimated_delta_x: NDArray[Any],
+        delta_x: NDArray[Any],
+        gt_x: NDArray[Any],
+        current_shapes: list[list[PointCloud]],
+    ) -> None:
+        assert self.shape_model is not None  # set by _compute_delta_x
         update_parametric_estimates(
             estimated_delta_x, delta_x, gt_x, current_shapes, self.shape_model
         )
 
     def _compute_training_features(
-        self, images, gt_shapes, current_shapes, prefix="", verbose=False
-    ):
+        self,
+        images: list[Image],
+        gt_shapes: list[PointCloud],
+        current_shapes: list[list[PointCloud]],
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> NDArray[Any]:
         if self.appearance_model is None:
             self.appearance_model = build_appearance_model(
                 images,
@@ -89,10 +120,12 @@ class FullyParametricSDAlgorithm(BaseSupervisedDescentAlgorithm):
 
         return np.vstack(features)
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
         raise NotImplementedError()
 
-    def _compute_test_features(self, image, current_shape):
+    def _compute_test_features(
+        self, image: Image, current_shape: PointCloud
+    ) -> NDArray[Any]:
         patch_feature = features_per_patch(
             image, current_shape, self.patch_shape, self.patch_features
         )
@@ -100,14 +133,15 @@ class FullyParametricSDAlgorithm(BaseSupervisedDescentAlgorithm):
 
     def _print_regression_info(
         self,
-        _,
-        gt_shapes,
-        n_perturbations,
-        delta_x,
-        estimated_delta_x,
-        level_index,
-        prefix="",
-    ):
+        _: PointCloud,
+        gt_shapes: list[PointCloud],
+        n_perturbations: int,
+        delta_x: NDArray[Any],
+        estimated_delta_x: NDArray[Any],
+        level_index: int,
+        prefix: str = "",
+    ) -> None:
+        assert self.shape_model is not None  # set by _compute_delta_x
         print_parametric_info(
             self.shape_model,
             gt_shapes,
@@ -119,7 +153,14 @@ class FullyParametricSDAlgorithm(BaseSupervisedDescentAlgorithm):
             prefix=prefix,
         )
 
-    def run(self, image, initial_shape, gt_shape=None, return_costs=False, **kwargs):
+    def run(
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        return_costs: bool = False,
+        **kwargs: Any,
+    ) -> ParametricIterativeResult:
         r"""
         Run the algorithm to an image given an initial shape.
 
@@ -156,7 +197,8 @@ class ParametricAppearanceProjectOut(FullyParametricSDAlgorithm):
     uses the projected-out appearance vectors as features in the regression.
     """
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
+        assert self.appearance_model is not None  # built by training
         return self.appearance_model.project_out(patch.ravel())
 
 
@@ -168,7 +210,8 @@ class ParametricAppearanceWeights(FullyParametricSDAlgorithm):
     regression.
     """
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
+        assert self.appearance_model is not None  # built by training
         return self.appearance_model.project(patch.ravel())
 
 
@@ -179,7 +222,8 @@ class ParametricAppearanceMeanTemplate(FullyParametricSDAlgorithm):
     uses the centered appearance vectors as features in the regression.
     """
 
-    def _compute_parametric_features(self, patch):
+    def _compute_parametric_features(self, patch: NDArray[Any]) -> NDArray[Any]:
+        assert self.appearance_model is not None  # built by training
         return patch.ravel() - self.appearance_model.mean().ravel()
 
 
@@ -214,15 +258,15 @@ class FullyParametricWeightsNewton(ParametricAppearanceWeights):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        shape_model_cls=OrthoPDM,
-        appearance_model_cls=PCAVectorModel,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        appearance_model_cls: Callable[[NDArray[Any]], PCAVectorModel] = PCAVectorModel,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+    ) -> None:
         super(FullyParametricWeightsNewton, self).__init__(
             shape_model_cls=shape_model_cls, appearance_model_cls=appearance_model_cls
         )
@@ -265,15 +309,15 @@ class FullyParametricMeanTemplateNewton(ParametricAppearanceMeanTemplate):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        shape_model_cls=OrthoPDM,
-        appearance_model_cls=PCAVectorModel,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        appearance_model_cls: Callable[[NDArray[Any]], PCAVectorModel] = PCAVectorModel,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+    ) -> None:
         super(FullyParametricMeanTemplateNewton, self).__init__(
             shape_model_cls=shape_model_cls, appearance_model_cls=appearance_model_cls
         )
@@ -316,15 +360,15 @@ class FullyParametricProjectOutNewton(ParametricAppearanceProjectOut):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        shape_model_cls=OrthoPDM,
-        appearance_model_cls=PCAVectorModel,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        appearance_model_cls: Callable[[NDArray[Any]], PCAVectorModel] = PCAVectorModel,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+    ) -> None:
         super(FullyParametricProjectOutNewton, self).__init__(
             shape_model_cls=shape_model_cls, appearance_model_cls=appearance_model_cls
         )
@@ -369,16 +413,16 @@ class FullyParametricProjectOutGaussNewton(ParametricAppearanceProjectOut):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        shape_model_cls=OrthoPDM,
-        appearance_model_cls=PCAVectorModel,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-        alpha2=0,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        appearance_model_cls: Callable[[NDArray[Any]], PCAVectorModel] = PCAVectorModel,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+        alpha2: int = 0,
+    ) -> None:
         super(FullyParametricProjectOutGaussNewton, self).__init__(
             shape_model_cls=shape_model_cls, appearance_model_cls=appearance_model_cls
         )
@@ -420,14 +464,14 @@ class FullyParametricProjectOutOPP(ParametricAppearanceProjectOut):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        shape_model_cls=OrthoPDM,
-        appearance_model_cls=PCAVectorModel,
-        compute_error=euclidean_bb_normalised_error,
-        bias=True,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        appearance_model_cls: Callable[[NDArray[Any]], PCAVectorModel] = PCAVectorModel,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        bias: bool = True,
+    ) -> None:
         super(FullyParametricProjectOutOPP, self).__init__(
             shape_model_cls=shape_model_cls, appearance_model_cls=appearance_model_cls
         )

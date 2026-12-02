@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 
 from menpo.shape import PointCloud
@@ -14,12 +18,15 @@ from menpofit.error.base import (
     bb_normalised_error,
 )
 
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
-def _convert_68_to_51(shape):
+
+def _convert_68_to_51(shape: PointCloud) -> PointCloud:
     return PointCloud(shape.points[17:])
 
 
-def _convert_68_to_49(shape):
+def _convert_68_to_49(shape: PointCloud) -> PointCloud:
     sp = shape.points.copy()
     sp = np.delete(sp, 64, 0)
     sp = np.delete(sp, 60, 0)
@@ -27,18 +34,18 @@ def _convert_68_to_49(shape):
     return PointCloud(sp)
 
 
-def _convert_66_to_49(shape):
+def _convert_66_to_49(shape: PointCloud) -> PointCloud:
     return PointCloud(shape.points[17:])
 
 
-def _convert_51_to_49(shape):
+def _convert_51_to_49(shape: PointCloud) -> PointCloud:
     sp = shape.points.copy()
     sp = np.delete(sp, 47, 0)
     sp = np.delete(sp, 43, 0)
     return PointCloud(sp)
 
 
-def mean_pupil_68_error(shape, gt_shape):
+def mean_pupil_68_error(shape: PointCloud, gt_shape: PointCloud) -> float:
     r"""
     Computes the Euclidean error based on 68 points normalised with the
     distance between the mean eye points (pupils), i.e.
@@ -83,8 +90,8 @@ def mean_pupil_68_error(shape, gt_shape):
     if gt_shape.n_points != 68:
         raise ValueError("Ground truth shape must have 68 points")
 
-    def pupil_dist(_, s):
-        _, mapping = face_ibug_68_to_face_ibug_68(s, return_mapping=True)
+    def pupil_dist(_: NDArray[Any], s: NDArray[Any]) -> float:
+        _pc, mapping = face_ibug_68_to_face_ibug_68(s, return_mapping=True)
         return euclidean_error(
             np.mean(s[mapping["left_eye"]], axis=0),
             np.mean(s[mapping["right_eye"]], axis=0),
@@ -93,7 +100,7 @@ def mean_pupil_68_error(shape, gt_shape):
     return distance_normalised_error(euclidean_error, pupil_dist, shape, gt_shape)
 
 
-def mean_pupil_49_error(shape, gt_shape):
+def mean_pupil_49_error(shape: PointCloud, gt_shape: PointCloud) -> float:
     r"""
     Computes the euclidean error based on 49 points normalised with the
     distance between the mean eye points (pupils), i.e.
@@ -138,8 +145,8 @@ def mean_pupil_49_error(shape, gt_shape):
     if gt_shape.n_points not in [68, 66, 51, 49]:
         raise ValueError("Ground truth shape must have 68 or 66 or 51 or 49 points")
 
-    def pupil_dist(_, s):
-        _, mapping = face_ibug_49_to_face_ibug_49(s, return_mapping=True)
+    def pupil_dist(_: NDArray[Any], s: NDArray[Any]) -> float:
+        _pc, mapping = face_ibug_49_to_face_ibug_49(s, return_mapping=True)
         return euclidean_error(
             np.mean(s[mapping["left_eye"]], axis=0),
             np.mean(s[mapping["right_eye"]], axis=0),
@@ -160,7 +167,9 @@ def mean_pupil_49_error(shape, gt_shape):
     return distance_normalised_error(euclidean_error, pupil_dist, shape, gt_shape)
 
 
-def outer_eye_corner_68_euclidean_error(shape, gt_shape):
+def outer_eye_corner_68_euclidean_error(
+    shape: PointCloud, gt_shape: PointCloud
+) -> float:
     r"""
     Computes the Euclidean error based on 68 points normalised with the
     distance between the mean eye points (pupils), i.e.
@@ -207,7 +216,9 @@ def outer_eye_corner_68_euclidean_error(shape, gt_shape):
     return distance_indexed_normalised_error(euclidean_error, 36, 45, shape, gt_shape)
 
 
-def outer_eye_corner_51_euclidean_error(shape, gt_shape):
+def outer_eye_corner_51_euclidean_error(
+    shape: PointCloud, gt_shape: PointCloud
+) -> float:
     r"""
     Computes the Euclidean error based on 51 points normalised with the
     distance between the mean eye points (pupils), i.e.
@@ -258,7 +269,9 @@ def outer_eye_corner_51_euclidean_error(shape, gt_shape):
     return distance_indexed_normalised_error(euclidean_error, 19, 28, shape, gt_shape)
 
 
-def outer_eye_corner_49_euclidean_error(shape, gt_shape):
+def outer_eye_corner_49_euclidean_error(
+    shape: PointCloud, gt_shape: PointCloud
+) -> float:
     r"""
     Computes the Euclidean error based on 49 points normalised with the
     distance between the mean eye points (pupils), i.e.
@@ -317,7 +330,9 @@ def outer_eye_corner_49_euclidean_error(shape, gt_shape):
     return distance_indexed_normalised_error(euclidean_error, 19, 28, shape, gt_shape)
 
 
-def bb_avg_edge_length_68_euclidean_error(shape, gt_shape):
+def bb_avg_edge_length_68_euclidean_error(
+    shape: PointCloud, gt_shape: PointCloud
+) -> float:
     r"""
     Computes the Euclidean error based on 68 points normalised by the average
     edge length of the 68-point ground truth shape's bounding box, i.e.
@@ -371,7 +386,9 @@ def bb_avg_edge_length_68_euclidean_error(shape, gt_shape):
     )
 
 
-def bb_avg_edge_length_49_euclidean_error(shape, gt_shape):
+def bb_avg_edge_length_49_euclidean_error(
+    shape: PointCloud, gt_shape: PointCloud
+) -> float:
     r"""
     Computes the Euclidean error based on 49 points normalised by the average
     edge length of the 68-point ground truth shape's bounding box, i.e.

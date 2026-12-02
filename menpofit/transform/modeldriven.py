@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING, cast
+
 import numpy as np
 
 from menpo.base import Targetable, Vectorizable
@@ -7,6 +11,18 @@ from menpo.transform.base import Transform, VComposable, VInvertible
 from menpofit.checks import check_model
 from menpofit.modelinstance import PDM, GlobalPDM, OrthoPDM
 from menpofit.differentiable import DP
+
+if TYPE_CHECKING:
+    from menpo.model.pca import PCAModel
+    from collections.abc import Callable
+    from typing import Self
+    from numpy.typing import NDArray
+    from menpofit.differentiable import AlignmentWarp
+
+
+def _mean_shape(pdm: PDM) -> PointCloud:
+    # The model of a PDM is built on point clouds, but menpo does not type it
+    return cast("PointCloud", pdm.model.mean())
 
 
 # TODO: Should MDT implement VComposable and VInvertible?
@@ -36,18 +52,24 @@ class ModelDrivenTransform(
         model is used.
     """
 
-    def __init__(self, model, transform_cls, source=None):
+    def __init__(
+        self,
+        model: OrthoPDM,
+        transform_cls: Callable[[PointCloud, PointCloud], AlignmentWarp],
+        source: PointCloud | None = None,
+    ) -> None:
         # Check the provided model
         check_model(model, PDM)
         # Assign attributes
         self.pdm = model
-        self._cached_points, self.dW_dl = None, None
+        self._cached_points: NDArray[Any] | None = None
+        self.dW_dl: NDArray[Any] | None = None
         if source is None:
-            source = self.pdm.model.mean()
-        self.transform = transform_cls(source, self.target)
+            source = _mean_shape(model)
+        self.transform: AlignmentWarp = transform_cls(source, self.target)
 
     @property
-    def n_dims(self):
+    def n_dims(self) -> int:
         r"""
         The number of dimensions that the transform supports.
 
@@ -55,7 +77,7 @@ class ModelDrivenTransform(
         """
         return self.pdm.n_dims
 
-    def _apply(self, x, **kwargs):
+    def _apply(self, x: NDArray[Any], **kwargs: Any) -> NDArray[Any]:
         r"""
         Apply this transform to the given object. Uses the internal transform.
 
@@ -74,7 +96,7 @@ class ModelDrivenTransform(
         return self.transform._apply(x, **kwargs)
 
     @property
-    def target(self):
+    def target(self) -> PointCloud:
         r"""
         The current `menpo.shape.PointCloud` that this object produces.
 
@@ -82,26 +104,26 @@ class ModelDrivenTransform(
         """
         return self.pdm.target
 
-    def _target_setter(self, new_target):
+    def _target_setter(self, new_target: PointCloud) -> None:
         self.pdm.set_target(new_target)
 
-    def _new_target_from_state(self):
+    def _new_target_from_state(self) -> PointCloud:
         # We delegate to PDM to handle all our Targetable duties. As a
         # result, *we* never need to call _sync_target_for_state, so we have
         # no need for an implementation of this method. Of course the
         # interface demands it, so the stub is here. Contrast with
         # _target_setter, which is required, because we will have to handle
         # external calls to set_target().
-        pass
+        raise NotImplementedError()
 
-    def _sync_state_from_target(self):
+    def _sync_state_from_target(self) -> None:
         # Let the pdm update its state
         self.pdm._sync_state_from_target()
         # and update our transform to the new state
         self.transform.set_target(self.target)
 
     @property
-    def n_parameters(self):
+    def n_parameters(self) -> int:
         r"""
         The total number of parameters.
 
@@ -109,7 +131,7 @@ class ModelDrivenTransform(
         """
         return self.pdm.n_parameters
 
-    def _as_vector(self):
+    def _as_vector(self) -> NDArray[Any]:
         r"""
         Return the current weights of this transform - this is the
         just the linear model's weights
@@ -121,13 +143,13 @@ class ModelDrivenTransform(
         """
         return self.pdm.as_vector()
 
-    def _from_vector_inplace(self, vector):
+    def _from_vector_inplace(self, vector: NDArray[Any]) -> None:
         self.pdm._from_vector_inplace(vector)
         # By here the pdm has updated our target state, we just need to
         # update the transform
         self.transform.set_target(self.target)
 
-    def compose_after_from_vector_inplace(self, delta):
+    def compose_after_from_vector_inplace(self, delta: NDArray[Any]) -> None:
         r"""
         Composes two transforms together based on the first order approximation
         proposed in [1].
@@ -150,7 +172,7 @@ class ModelDrivenTransform(
             Pattern Recognition (CVPR), 2008.
         """
         # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = self.pdm.model.mean().points
+        points = _mean_shape(self.pdm).points
 
         # compute:
         #   - dW/dp when p=0
@@ -179,7 +201,7 @@ class ModelDrivenTransform(
         self._from_vector_inplace(self.as_vector() + np.dot(Jp, delta))
 
     @property
-    def has_true_inverse(self):
+    def has_true_inverse(self) -> bool:
         r"""
         Whether the transform has true inverse.
 
@@ -187,10 +209,10 @@ class ModelDrivenTransform(
         """
         return False
 
-    def _build_pseudoinverse(self):
+    def _build_pseudoinverse(self) -> ModelDrivenTransform:
         return self.from_vector(-self.as_vector())
 
-    def pseudoinverse_vector(self, vector):
+    def pseudoinverse_vector(self, vector: NDArray[Any]) -> NDArray[Any]:
         r"""
         The vectorized pseudoinverse of a provided vector instance. Syntactic
         sugar for `self.from_vector(vector).pseudoinverse.as_vector()`.
@@ -209,7 +231,7 @@ class ModelDrivenTransform(
         """
         return -vector
 
-    def d_dp(self, points):
+    def d_dp(self, points: NDArray[Any] | None) -> NDArray[Any]:
         r"""
         The derivative of this `ModelDrivenTransform` with respect to the
         parametrisation changes evaluated at points.
@@ -228,8 +250,12 @@ class ModelDrivenTransform(
         d_dp : ``(n_points, n_parameters, n_dims)`` `ndarray`
             The Jacobian with respect to the parametrisation.
         """
+        # the points are optional only for the benefit of ParametricWarp
+        assert points is not None, "d_dp of a ModelDrivenTransform needs points"
         # check if re-computation of dW/dl can be avoided
-        if not np.array_equal(self._cached_points, points):
+        if self._cached_points is None or not np.array_equal(
+            self._cached_points, points
+        ):
             # recompute dW/dl, the derivative each point wrt
             # the source landmarks
             self.dW_dl = self.transform.d_dl(points)
@@ -248,6 +274,7 @@ class ModelDrivenTransform(
 
         # The following is equivalent to
         # np.einsum('ild, lpd -> ipd', self.dW_dl, dX_dp)
+        assert self.dW_dl is not None  # set above whenever the points changed
         dW_dp = np.tensordot(self.dW_dl, dX_dp, (1, 0))
         dW_dp = dW_dp.diagonal(axis1=3, axis2=1)
 
@@ -255,7 +282,7 @@ class ModelDrivenTransform(
 
         return dW_dp
 
-    def Jp(self):
+    def Jp(self) -> NDArray[Any]:
         r"""
         Compute the parameters' Jacobian, as shown in [1].
 
@@ -272,7 +299,7 @@ class ModelDrivenTransform(
             Pattern Recognition (CVPR), 2008.
         """
         # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = self.pdm.model.mean().points
+        points = _mean_shape(self.pdm).points
 
         # compute:
         #   - dW/dp when p=0
@@ -328,13 +355,18 @@ class GlobalMDTransform(ModelDrivenTransform):
         model is used.
     """
 
-    def __init__(self, model, transform_cls, source=None):
+    def __init__(
+        self,
+        model: OrthoPDM,
+        transform_cls: Callable[[PointCloud, PointCloud], AlignmentWarp],
+        source: PointCloud | None = None,
+    ) -> None:
         # Check the provided model
         check_model(model, GlobalPDM)
         # Assign attributes
         super(GlobalMDTransform, self).__init__(model, transform_cls, source=source)
 
-    def compose_after_from_vector_inplace(self, delta):
+    def compose_after_from_vector_inplace(self, delta: NDArray[Any]) -> None:
         r"""
         Composes two transforms together based on the first order approximation
         proposed in [1].
@@ -357,7 +389,7 @@ class GlobalMDTransform(ModelDrivenTransform):
             Pattern Recognition (CVPR), 2008.
         """
         # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = self.pdm.model.mean().points
+        points = _mean_shape(self.pdm).points
 
         # compute:
         #   - dW/dp when p=0
@@ -408,7 +440,7 @@ class GlobalMDTransform(ModelDrivenTransform):
 
         self._from_vector_inplace(self.as_vector() + np.dot(Jp, delta))
 
-    def Jp(self):
+    def Jp(self) -> NDArray[Any]:
         r"""
         Compute the parameters' Jacobian, as shown in [1].
 
@@ -425,7 +457,7 @@ class GlobalMDTransform(ModelDrivenTransform):
             Pattern Recognition (CVPR), 2008.
         """
         # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = self.pdm.model.mean().points
+        points = _mean_shape(self.pdm).points
 
         # compute:
         #   - dW/dp when p=0
@@ -508,13 +540,18 @@ class OrthoMDTransform(GlobalMDTransform):
         model is used.
     """
 
-    def __init__(self, model, transform_cls, source=None):
+    def __init__(
+        self,
+        model: OrthoPDM,
+        transform_cls: Callable[[PointCloud, PointCloud], AlignmentWarp],
+        source: PointCloud | None = None,
+    ) -> None:
         # Check the provided model
         check_model(model, OrthoPDM)
         # Assign attributes
         super(OrthoMDTransform, self).__init__(model, transform_cls, source=source)
 
-    def pseudoinverse(self):
+    def pseudoinverse(self) -> Self:
         raise NotImplementedError()
 
 
@@ -545,7 +582,7 @@ class LinearOrthoMDTransform(OrthoPDM, Transform):
         The source landmarks of the transform.
     """
 
-    def __init__(self, model, sparse_instance):
+    def __init__(self, model: PCAModel, sparse_instance: PointCloud) -> None:
         super(LinearOrthoMDTransform, self).__init__(model)
         self._sparse_instance = sparse_instance
         self.W = np.vstack((self.similarity_model.components, self.model.components))
@@ -553,7 +590,7 @@ class LinearOrthoMDTransform(OrthoPDM, Transform):
         self.pinv_V = np.linalg.pinv(V)
 
     @property
-    def n_landmarks(self):
+    def n_landmarks(self) -> int:
         r"""
         The number of sparse landmarks.
 
@@ -562,7 +599,7 @@ class LinearOrthoMDTransform(OrthoPDM, Transform):
         return self._sparse_instance.n_points
 
     @property
-    def dense_target(self):
+    def dense_target(self) -> PointCloud:
         r"""
         The current dense `menpo.shape.PointCloud` that this object produces.
 
@@ -571,7 +608,7 @@ class LinearOrthoMDTransform(OrthoPDM, Transform):
         return PointCloud(self.target.points[self.n_landmarks :])
 
     @property
-    def sparse_target(self):
+    def sparse_target(self) -> PointCloud:
         r"""
         The current sparse `menpo.shape.PointCloud` that this object produces.
 
@@ -580,7 +617,7 @@ class LinearOrthoMDTransform(OrthoPDM, Transform):
         sparse_target = PointCloud(self.target.points[: self.n_landmarks])
         return self._sparse_instance.from_vector(sparse_target.as_vector())
 
-    def set_target(self, target):
+    def set_target(self, target: PointCloud) -> None:
         r"""
         Update this object so that it attempts to recreate the ``new_target``.
 
@@ -591,14 +628,14 @@ class LinearOrthoMDTransform(OrthoPDM, Transform):
         """
         if target.n_points == self.n_landmarks:
             # densify target
-            target = np.dot(np.dot(target.as_vector(), self.pinv_V), self.W)
-            target = PointCloud(np.reshape(target, (-1, self.n_dims)))
+            dense_vector = np.dot(np.dot(target.as_vector(), self.pinv_V), self.W)
+            target = PointCloud(np.reshape(dense_vector, (-1, self.n_dims)))
         OrthoPDM.set_target(self, target)
 
-    def _apply(self, _, **kwargs):
+    def _apply(self, x: NDArray[Any], **kwargs: Any) -> NDArray[Any]:
         return self.target.points[self.n_landmarks :]
 
-    def d_dp(self, _):
+    def d_dp(self, _: NDArray[Any] | None) -> NDArray[Any]:
         r"""
         The derivative with respect to the parametrisation changes evaluated at
         points.

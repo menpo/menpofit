@@ -1,7 +1,15 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
 from menpofit.fitter import MultiScaleParametricFitter
 from menpofit import checks
 
 from .algorithm import RegularisedLandmarkMeanShift
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from menpofit.clm.algorithm.gd import GradientDescentCLMAlgorithm
+    from menpofit.clm.base import CLM
 
 
 class CLMFitter(MultiScaleParametricFitter):
@@ -23,8 +31,9 @@ class CLMFitter(MultiScaleParametricFitter):
         The list of algorithm objects that will perform the fitting per scale.
     """
 
-    def __init__(self, clm, algorithms):
+    def __init__(self, clm: CLM, algorithms: Sequence[Any]) -> None:
         self._model = clm
+        assert clm.reference_shape is not None  # set when the CLM is trained
         # Call superclass
         super(CLMFitter, self).__init__(
             scales=clm.scales,
@@ -34,7 +43,7 @@ class CLMFitter(MultiScaleParametricFitter):
         )
 
     @property
-    def clm(self):
+    def clm(self) -> CLM:
         r"""
         The trained CLM model.
 
@@ -75,8 +84,13 @@ class GradientDescentCLMFitter(CLMFitter):
     """
 
     def __init__(
-        self, clm, gd_algorithm_cls=RegularisedLandmarkMeanShift, n_shape=None
-    ):
+        self,
+        clm: CLM,
+        gd_algorithm_cls: Callable[
+            ..., GradientDescentCLMAlgorithm
+        ] = RegularisedLandmarkMeanShift,
+        n_shape: float | Sequence[float | None] | None = None,
+    ) -> None:
         # Check parameter. The fitter works on its own trimmed copy of the CLM:
         # the one that was given is not changed
         clm = checks.trimmed_copy(clm, shape_models=n_shape)
@@ -91,7 +105,7 @@ class GradientDescentCLMFitter(CLMFitter):
         # Call superclass
         super(GradientDescentCLMFitter, self).__init__(clm=clm, algorithms=algorithms)
 
-    def __str__(self):
+    def __str__(self) -> str:
         # Compute scale info strings
         scales_info = []
         lvl_str_tmplt = r"""   - Scale {}
@@ -105,7 +119,7 @@ class GradientDescentCLMFitter(CLMFitter):
                     self.clm.shape_models[k].n_global_parameters,
                 )
             )
-        scales_info = "\n".join(scales_info)
+        scales_info_text = "\n".join(scales_info)
 
         cls_str = r"""{class_title}
  - Scales: {scales}
@@ -113,6 +127,6 @@ class GradientDescentCLMFitter(CLMFitter):
     """.format(
             class_title=self.algorithms[0].__str__(),
             scales=self.scales,
-            scales_info=scales_info,
+            scales_info=scales_info_text,
         )
         return self.clm.__str__() + cls_str

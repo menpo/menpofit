@@ -1,10 +1,18 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 
 from menpo.transform import ThinPlateSplines
 
 from menpofit.differentiable import DL, DX
 
-from .rbf import DifferentiableR2LogR2RBF
+from .rbf import DifferentiableR2LogR2RBF, DifferentiableR2LogRRBF
+
+if TYPE_CHECKING:
+    from menpo.shape.pointcloud import PointCloud
+    from numpy.typing import NDArray
 
 
 class DifferentiableThinPlateSplines(ThinPlateSplines, DL, DX):
@@ -25,12 +33,19 @@ class DifferentiableThinPlateSplines(ThinPlateSplines, DL, DX):
         ``None``, then :map:`DifferentiableR2LogR2RBF` is used.
     """
 
-    def __init__(self, source, target, kernel=None):
+    kernel: DifferentiableR2LogR2RBF | DifferentiableR2LogRRBF
+
+    def __init__(
+        self,
+        source: PointCloud,
+        target: PointCloud,
+        kernel: DifferentiableR2LogR2RBF | DifferentiableR2LogRRBF | None = None,
+    ) -> None:
         if kernel is None:
             kernel = DifferentiableR2LogR2RBF(source.points)
         ThinPlateSplines.__init__(self, source, target, kernel=kernel)
 
-    def d_dl(self, points):
+    def d_dl(self, points: NDArray[Any]) -> NDArray[Any]:
         """
         Calculates the Jacobian of the TPS warp wrt to the source landmarks
         assuming that he target is equal to the source. This is a special
@@ -138,7 +153,7 @@ class DifferentiableThinPlateSplines(ThinPlateSplines, DL, DX):
 
         return dW_dl
 
-    def d_dx(self, points):
+    def d_dx(self, points: NDArray[Any]) -> NDArray[Any]:
         r"""
         The first order derivative of this TPS warp wrt spatial changes
         evaluated at points.

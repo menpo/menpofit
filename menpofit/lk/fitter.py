@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import numpy as np
 
 from menpo.feature import no_op
@@ -8,8 +12,18 @@ from menpofit.fitter import MultiScaleNonParametricFitter
 from menpofit import checks
 
 from .algorithm import InverseCompositional
-from .residual import SSD
+from .residual import SSD, Residual
 from .result import LucasKanadeResult
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from menpofit.lk.algorithm import LucasKanade
+    from menpo.image.base import Image
+    from menpo.image.masked import MaskedImage
+    from menpofit.lk.result import LucasKanadeResult
+    from menpo.shape.pointcloud import PointCloud
+    from menpo.transform.homogeneous.affine import Affine
+    from numpy.typing import NDArray
 
 
 class LucasKanadeFitter(MultiScaleNonParametricFitter):
@@ -85,19 +99,19 @@ class LucasKanadeFitter(MultiScaleNonParametricFitter):
 
     def __init__(
         self,
-        template,
-        group=None,
-        holistic_features=no_op,
-        diagonal=None,
-        transform=DifferentiableAlignmentAffine,
-        scales=(0.5, 1.0),
-        algorithm_cls=InverseCompositional,
-        residual_cls=SSD,
-    ):
+        template: Image,
+        group: str | None = None,
+        holistic_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
+        diagonal: float | None = None,
+        transform: type[DifferentiableAlignmentAffine] = DifferentiableAlignmentAffine,
+        scales: float | Sequence[float] = (0.5, 1.0),
+        algorithm_cls: type[LucasKanade] = InverseCompositional,
+        residual_cls: type[Residual] = SSD,
+    ) -> None:
         # Check arguments
         checks.check_diagonal(diagonal)
-        scales = checks.check_scales(scales)
-        holistic_features = checks.check_callable(holistic_features, len(scales))
+        scales_list = checks.check_scales(scales)
+        features_list = checks.check_callable(holistic_features, len(scales_list))
         # Assign attributes
         self.transform_cls = transform
         self.diagonal = diagonal
@@ -114,9 +128,9 @@ class LucasKanadeFitter(MultiScaleNonParametricFitter):
 
         # Call superclass
         super(LucasKanadeFitter, self).__init__(
-            scales=list(scales),
+            scales=scales_list,
             reference_shape=reference_shape,
-            holistic_features=holistic_features,
+            holistic_features=features_list,
             algorithms=[],
         )
 
@@ -126,11 +140,13 @@ class LucasKanadeFitter(MultiScaleNonParametricFitter):
         # Get list of algorithm objects per scale
         self.algorithms = []
         for j, (t, s) in enumerate(zip(self.templates, self.sources)):
-            transform = self.transform_cls(s, s)
+            tf = self.transform_cls(s, s)
             residual = residual_cls()
-            self.algorithms.append(algorithm_cls(t, transform, residual))
+            self.algorithms.append(algorithm_cls(t, tf, residual))
 
-    def _prepare_template(self, template, group=None):
+    def _prepare_template(
+        self, template: MaskedImage, group: str | None = None
+    ) -> tuple[Any, ...]:
         gt_shape = template.landmarks[group]
         templates, _, sources, _, _ = self._prepare_image(
             template, gt_shape, gt_shape=gt_shape
@@ -139,12 +155,12 @@ class LucasKanadeFitter(MultiScaleNonParametricFitter):
 
     def _fitter_result(
         self,
-        image,
-        algorithm_results,
-        affine_transforms,
-        scale_transforms,
-        gt_shape=None,
-    ):
+        image: Image,
+        algorithm_results: Sequence[Any],
+        affine_transforms: list[Affine],
+        scale_transforms: Sequence[Any],
+        gt_shape: PointCloud | None = None,
+    ) -> LucasKanadeResult:
         r"""
         Function the creates the multi-scale fitting result object.
 
@@ -178,7 +194,9 @@ class LucasKanadeFitter(MultiScaleNonParametricFitter):
             gt_shape=gt_shape,
         )
 
-    def warped_images(self, image, shapes):
+    def warped_images(
+        self, image: Image, shapes: list[PointCloud]
+    ) -> list[MaskedImage] | NDArray[Any]:
         r"""
         Given an input test image and a list of shapes, it warps the image
         into the shapes. This is useful for generating the warped images of a
@@ -199,10 +217,11 @@ class LucasKanadeFitter(MultiScaleNonParametricFitter):
         """
         return self.algorithms[-1].warped_images(image=image, shapes=shapes)
 
-    def __str__(self):
+    def __str__(self) -> str:
         if self.diagonal is not None:
             diagonal = self.diagonal
         else:
+            assert self.reference_shape is not None
             y, x = self.reference_shape.range()
             diagonal = np.sqrt(x**2 + y**2)
 
@@ -219,7 +238,7 @@ class LucasKanadeFitter(MultiScaleNonParametricFitter):
                     self.templates[k].shape,
                 )
             )
-        scales_info = "\n".join(scales_info)
+        scales_info_text = "\n".join(scales_info)
 
         cls_str = r"""Lucas-Kanade {class_title}
  - {residual}
@@ -233,6 +252,6 @@ class LucasKanadeFitter(MultiScaleNonParametricFitter):
             transform=name_of_callable(self.transform_cls),
             diagonal=diagonal,
             scales=self.scales,
-            scales_info=scales_info,
+            scales_info=scales_info_text,
         )
         return cls_str

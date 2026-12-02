@@ -1,10 +1,18 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 import abc
 import numpy as np
 from numpy.fft import fftn, ifftn, fft2
 import scipy.linalg
 
 from menpo.feature import gradient, normalize_norm
+from menpo.image.masked import MaskedImage
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+    from menpo.image.base import Image
 
 
 # TODO: Do we want residuals to support masked templates?
@@ -18,7 +26,9 @@ class Residual(object):
     """
 
     @classmethod
-    def gradient(cls, image, forward=None):
+    def gradient(
+        cls, image: Image, forward: tuple[MaskedImage, Any] | None = None
+    ) -> Any:
         r"""
         Calculates the gradients of the given method.
 
@@ -49,11 +59,18 @@ class Residual(object):
             # can be computed there!)
             # grad:  (dims x ch) x h x w
             grad = gradient(image)
+            # inverse algorithms always pass masked (warped) images
+            assert isinstance(grad, MaskedImage)
             grad = grad.set_boundary_pixels()
         return grad
 
     @abc.abstractmethod
-    def steepest_descent_images(self, image, dW_dp, **kwargs):
+    def steepest_descent_images(
+        self,
+        image: Image,
+        dW_dp: NDArray[Any],
+        forward: tuple[MaskedImage, Any] | None = None,
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
 
@@ -82,7 +99,9 @@ class Residual(object):
         pass
 
     @abc.abstractmethod
-    def hessian(self, sdi):
+    def hessian(
+        self, sdi: NDArray[Any], sdi2: NDArray[Any] | None = None
+    ) -> NDArray[Any]:
         r"""
         Calculates the Gauss-Newton approximation to the Hessian.
 
@@ -106,7 +125,9 @@ class Residual(object):
         pass
 
     @abc.abstractmethod
-    def steepest_descent_update(self, sdi, image, template):
+    def steepest_descent_update(
+        self, sdi: NDArray[Any], image: Image, template: Image
+    ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
 
@@ -132,7 +153,7 @@ class Residual(object):
         pass
 
     @abc.abstractmethod
-    def cost_closure(self):
+    def cost_closure(self) -> float:
         r"""
         Method to compute the optimization cost.
 
@@ -155,10 +176,15 @@ class SSD(Residual):
         Conference on Artificial Intelligence, pp. 674-679, 1981.
     """
 
-    def __init__(self, kernel=None):
+    def __init__(self, kernel: NDArray[Any] | None = None) -> None:
         self._kernel = kernel
 
-    def steepest_descent_images(self, image, dW_dp, forward=None):
+    def steepest_descent_images(
+        self,
+        image: Image,
+        dW_dp: NDArray[Any],
+        forward: tuple[MaskedImage, Any] | None = None,
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
 
@@ -200,10 +226,8 @@ class SSD(Residual):
         # gradient: dims x ch x h x w
         # dw_dp:    dims x    x h x w x params
         # sdi:             ch x h x w x params
-        sdi = 0
         a = nabla[..., None] * dW_dp[:, None, ...]
-        for d in a:
-            sdi += d
+        sdi = a.sum(axis=0)
 
         if self._kernel is None:
             # reshape steepest descent images
@@ -225,7 +249,9 @@ class SSD(Residual):
 
         return filtered_sdi, sdi
 
-    def hessian(self, sdi, sdi2=None):
+    def hessian(
+        self, sdi: NDArray[Any], sdi2: NDArray[Any] | None = None
+    ) -> NDArray[Any]:
         r"""
         Calculates the Gauss-Newton approximation to the Hessian.
 
@@ -258,7 +284,9 @@ class SSD(Residual):
             H = sdi.T.dot(sdi2)
         return H
 
-    def steepest_descent_update(self, sdi, image, template):
+    def steepest_descent_update(
+        self, sdi: NDArray[Any], image: Image, template: Image
+    ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
 
@@ -284,7 +312,7 @@ class SSD(Residual):
         self._error_img = image.as_vector() - template.as_vector()
         return sdi.T.dot(self._error_img)
 
-    def cost_closure(self):
+    def cost_closure(self) -> float:
         r"""
         Method to compute the optimization cost.
 
@@ -294,7 +322,7 @@ class SSD(Residual):
             The cost value.
         """
 
-        def cost_closure(x, k):
+        def cost_closure(x: NDArray[Any], k: NDArray[Any] | None) -> Any:
             if k is None:
                 return x.T.dot(x)
             else:
@@ -304,7 +332,7 @@ class SSD(Residual):
 
         return cost_closure(self._error_img, self._kernel)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Sum of Squared Differences Residual"
 
 
@@ -320,10 +348,15 @@ class FourierSSD(Residual):
         Computer Vision and Pattern Recognition, pp. 2480-2487, 2010.
     """
 
-    def __init__(self, kernel=None):
+    def __init__(self, kernel: NDArray[Any] | None = None) -> None:
         self._kernel = kernel
 
-    def steepest_descent_images(self, image, dW_dp, forward=None):
+    def steepest_descent_images(
+        self,
+        image: Image,
+        dW_dp: NDArray[Any],
+        forward: tuple[MaskedImage, Any] | None = None,
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
 
@@ -365,10 +398,8 @@ class FourierSSD(Residual):
         # gradient: dims x ch x h x w
         # dw_dp:    dims x    x h x w x params
         # sdi:             ch x h x w x params
-        sdi = 0
         a = nabla[..., None] * dW_dp[:, None, ...]
-        for d in a:
-            sdi += d
+        sdi = a.sum(axis=0)
 
         # compute steepest descent images fft
         # fft_sdi:  ch x h x w x params
@@ -391,7 +422,9 @@ class FourierSSD(Residual):
 
         return filtered_fft_sdi, fft_sdi
 
-    def hessian(self, sdi, sdi2=None):
+    def hessian(
+        self, sdi: NDArray[Any], sdi2: NDArray[Any] | None = None
+    ) -> NDArray[Any]:
         r"""
         Calculates the Gauss-Newton approximation to the Hessian.
 
@@ -420,7 +453,9 @@ class FourierSSD(Residual):
             H = sdi.conjugate().T.dot(sdi2)
         return H
 
-    def steepest_descent_update(self, sdi, image, template):
+    def steepest_descent_update(
+        self, sdi: NDArray[Any], image: Image, template: Image
+    ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
 
@@ -457,7 +492,7 @@ class FourierSSD(Residual):
         # fft_sdu:        params
         return sdi.conjugate().T.dot(fft_error_img.ravel())
 
-    def cost_closure(self):
+    def cost_closure(self) -> float:
         r"""
         Method to compute the optimization cost.
 
@@ -467,7 +502,7 @@ class FourierSSD(Residual):
             The cost value.
         """
 
-        def cost_closure(x, k):
+        def cost_closure(x: NDArray[Any], k: NDArray[Any] | None) -> Any:
             if k is None:
                 return x.ravel().T.dot(x.ravel())
             else:
@@ -476,7 +511,7 @@ class FourierSSD(Residual):
 
         return cost_closure(self._error_img, self._kernel)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Fourier Sum of Squared Differences Residual"
 
 
@@ -491,12 +526,17 @@ class ECC(Residual):
         on Pattern Analysis and Machine Intelligence, 30(10): 1858-1865, 2008.
     """
 
-    def _normalise_images(self, image):
+    def _normalise_images(self, image: Image) -> Image:
         # TODO: do we need to copy the image?
         # TODO: is this supposed to be per channel normalization?
         return normalize_norm(image)
 
-    def steepest_descent_images(self, image, dW_dp, forward=None):
+    def steepest_descent_images(
+        self,
+        image: Image,
+        dW_dp: NDArray[Any],
+        forward: tuple[MaskedImage, Any] | None = None,
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
 
@@ -539,10 +579,8 @@ class ECC(Residual):
         # gradient: dims x ch x pixels
         # dw_dp:    dims x    x pixels x params
         # sdi:             ch x pixels x params
-        sdi = 0
         a = grad[..., None] * dW_dp[:, None, ...]
-        for d in a:
-            sdi += d
+        sdi = a.sum(axis=0)
 
         # reshape steepest descent images
         # sdi: (ch x pixels) x params
@@ -550,7 +588,9 @@ class ECC(Residual):
 
         return sdi, sdi
 
-    def hessian(self, sdi, sdi2=None):
+    def hessian(
+        self, sdi: NDArray[Any], sdi2: NDArray[Any] | None = None
+    ) -> NDArray[Any]:
         r"""
         Calculates the Gauss-Newton approximation to the Hessian.
 
@@ -584,7 +624,9 @@ class ECC(Residual):
         self._H_inv = scipy.linalg.inv(H)
         return H
 
-    def steepest_descent_update(self, sdi, image, template):
+    def steepest_descent_update(
+        self, sdi: NDArray[Any], image: Image, template: Image
+    ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
 
@@ -638,7 +680,7 @@ class ECC(Residual):
 
         return sdi.T.dot(self._error_img)
 
-    def cost_closure(self):
+    def cost_closure(self) -> float:
         r"""
         Method to compute the optimization cost.
 
@@ -648,12 +690,12 @@ class ECC(Residual):
             The cost value.
         """
 
-        def cost_closure(x, y):
+        def cost_closure(x: NDArray[Any], y: NDArray[Any]) -> Any:
             return x.T.dot(y)
 
         return cost_closure(self._normalised_IWxp, self._normalised_template)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Enhanced Correlation Coefficient Residual"
 
 
@@ -668,7 +710,7 @@ class GradientImages(Residual):
         Conference on Computer Vision (ICCV), pp. 1847-1854, November 2011.
     """
 
-    def _regularise_gradients(self, grad):
+    def _regularise_gradients(self, grad: Image) -> Image:
         pixels = grad.pixels
         ab = np.sqrt(np.sum(pixels**2, axis=0))
         m_ab = np.median(ab)
@@ -676,7 +718,12 @@ class GradientImages(Residual):
         grad.pixels = pixels / ab
         return grad
 
-    def steepest_descent_images(self, image, dW_dp, forward=None):
+    def steepest_descent_images(
+        self,
+        image: Image,
+        dW_dp: NDArray[Any],
+        forward: tuple[MaskedImage, Any] | None = None,
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
 
@@ -730,10 +777,8 @@ class GradientImages(Residual):
         # gradient: dims x dims x ch x (h x w)
         # dw_dp:    dims x           x (h x w) x params
         # sdi:             dims x ch x (h x w) x params
-        sdi = 0
         a = second_grad[..., None] * dW_dp[:, None, None, ...]
-        for d in a:
-            sdi += d
+        sdi = a.sum(axis=0)
 
         # reshape steepest descent images
         # sdi: (ch x pixels) x params
@@ -741,7 +786,9 @@ class GradientImages(Residual):
 
         return sdi, sdi
 
-    def hessian(self, sdi, sdi2=None):
+    def hessian(
+        self, sdi: NDArray[Any], sdi2: NDArray[Any] | None = None
+    ) -> NDArray[Any]:
         r"""
         Calculates the Gauss-Newton approximation to the Hessian.
 
@@ -774,7 +821,9 @@ class GradientImages(Residual):
             H = sdi.T.dot(sdi2)
         return H
 
-    def steepest_descent_update(self, sdi, image, template):
+    def steepest_descent_update(
+        self, sdi: NDArray[Any], image: Image, template: Image
+    ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
 
@@ -811,7 +860,7 @@ class GradientImages(Residual):
         # sdu:        params
         return sdi.T.dot(self._error_img)
 
-    def cost_closure(self):
+    def cost_closure(self) -> float:
         r"""
         Method to compute the optimization cost.
 
@@ -821,12 +870,12 @@ class GradientImages(Residual):
             The cost value.
         """
 
-        def cost_closure(x):
+        def cost_closure(x: NDArray[Any]) -> Any:
             return x.T.dot(x)
 
         return cost_closure(self._error_img)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Gradient Image Residual"
 
 
@@ -841,7 +890,12 @@ class GradientCorrelation(Residual):
         Conference on Computer Vision (ICCV), pp. 1847-1854, November 2011.
     """
 
-    def steepest_descent_images(self, image, dW_dp, forward=None):
+    def steepest_descent_images(
+        self,
+        image: Image,
+        dW_dp: NDArray[Any],
+        forward: tuple[MaskedImage, Any] | None = None,
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
 
@@ -922,10 +976,8 @@ class GradientCorrelation(Residual):
         # gradient: dims x dims x ch x pixels
         # dw_dp:    dims x           x pixels x params
         # sdi:                    ch x pixels x params
-        sdi = 0
         aux = second_grad[..., None] * dW_dp[None, :, None, ...]
-        for a in aux.reshape(((-1,) + aux.shape[2:])):
-            sdi += a
+        sdi = aux.reshape(((-1,) + aux.shape[2:])).sum(axis=0)
 
         # compute constant N
         # N:  1
@@ -937,7 +989,9 @@ class GradientCorrelation(Residual):
 
         return sdi, sdi
 
-    def hessian(self, sdi, sdi2=None):
+    def hessian(
+        self, sdi: NDArray[Any], sdi2: NDArray[Any] | None = None
+    ) -> NDArray[Any]:
         r"""
         Calculates the Gauss-Newton approximation to the Hessian.
 
@@ -970,7 +1024,9 @@ class GradientCorrelation(Residual):
             H = sdi.T.dot(sdi2)
         return H
 
-    def steepest_descent_update(self, sdi, image, template):
+    def steepest_descent_update(
+        self, sdi: NDArray[Any], image: Image, template: Image
+    ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
 
@@ -1026,7 +1082,7 @@ class GradientCorrelation(Residual):
         self._l = self._N / qp
         return self._l * sdu
 
-    def cost_closure(self):
+    def cost_closure(self) -> float:
         r"""
         Method to compute the optimization cost.
 
@@ -1036,10 +1092,10 @@ class GradientCorrelation(Residual):
             The cost value.
         """
 
-        def cost_closure(x):
+        def cost_closure(x: NDArray[Any]) -> Any:
             return 1 / x
 
         return cost_closure(self._l)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Gradient Correlation Residual"

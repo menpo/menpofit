@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 from functools import partial
 import warnings
 import numpy as np
@@ -11,6 +14,25 @@ from menpo.visualize import print_dynamic
 
 from menpofit.visualize import print_progress
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.masked import MaskedImage
+    from collections.abc import Callable
+    from numpy.typing import NDArray
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.transform import (
+        DifferentiablePiecewiseAffine,
+        DifferentiableThinPlateSplines,
+    )
+
+    # A non-linear warp class: built from a source and a target shape, and
+    # retargetable with set_target
+    WarpTransformFactory = Callable[
+        [PointCloud, PointCloud],
+        DifferentiablePiecewiseAffine | DifferentiableThinPlateSplines,
+    ]
+
 
 class MenpoFitModelBuilderWarning(Warning):
     r"""
@@ -21,7 +43,9 @@ class MenpoFitModelBuilderWarning(Warning):
     pass
 
 
-def compute_reference_shape(shapes, diagonal, verbose=False):
+def compute_reference_shape(
+    shapes: list[PointCloud], diagonal: float | None, verbose: bool = False
+) -> PointCloud:
     r"""
     Function that computes the reference shape as the mean shape of the provided
     shapes.
@@ -56,7 +80,12 @@ def compute_reference_shape(shapes, diagonal, verbose=False):
     return reference_shape
 
 
-def rescale_images_to_reference_shape(images, group, reference_shape, verbose=False):
+def rescale_images_to_reference_shape(
+    images: Sequence[Image],
+    group: str | None,
+    reference_shape: PointCloud,
+    verbose: bool = False,
+) -> list[Image]:
     r"""
     Function that normalizes the images' sizes with respect to the size of the
     provided reference shape. In other words, the function rescales the provided
@@ -94,7 +123,9 @@ def rescale_images_to_reference_shape(images, group, reference_shape, verbose=Fa
     return normalized_images
 
 
-def normalization_wrt_reference_shape(images, group, diagonal, verbose=False):
+def normalization_wrt_reference_shape(
+    images: list[Image], group: str, diagonal: int | None, verbose: bool = False
+) -> tuple[PointCloud, list[Image]]:
     r"""
     Function that normalizes the images' sizes with respect to the size of the
     mean shape. This step is essential before building a deformable model.
@@ -141,7 +172,12 @@ def normalization_wrt_reference_shape(images, group, diagonal, verbose=False):
     return reference_shape, normalized_images
 
 
-def compute_features(images, features, prefix="", verbose=False):
+def compute_features(
+    images: list[Image],
+    features: Callable[..., Any],
+    prefix: str = "",
+    verbose: bool = False,
+) -> list[Image]:
     r"""
     Function that extracts features from a list of images.
 
@@ -172,7 +208,13 @@ def compute_features(images, features, prefix="", verbose=False):
     return [features(i) for i in wrap(images)]
 
 
-def scale_images(images, scale, prefix="", return_transforms=False, verbose=False):
+def scale_images(
+    images: list[Image],
+    scale: float | tuple[float, ...],
+    prefix: str = "",
+    return_transforms: bool = False,
+    verbose: bool = False,
+) -> list[Any] | tuple[Any, ...]:
     r"""
     Function that rescales a list of images and optionally returns the scale
     transforms.
@@ -233,7 +275,14 @@ def scale_images(images, scale, prefix="", return_transforms=False, verbose=Fals
             return images
 
 
-def warp_images(images, shapes, reference_frame, transform, prefix="", verbose=None):
+def warp_images(
+    images: Sequence[Image],
+    shapes: Sequence[PointCloud],
+    reference_frame: MaskedImage,
+    transform: WarpTransformFactory,
+    prefix: str = "",
+    verbose: bool = False,
+) -> list[MaskedImage]:
     r"""
     Function that warps a list of images into the provided reference frame.
 
@@ -285,8 +334,13 @@ def warp_images(images, shapes, reference_frame, transform, prefix="", verbose=N
 
 
 def extract_patches(
-    images, shapes, patch_shape, normalise_function=no_op, prefix="", verbose=False
-):
+    images: list[Image],
+    shapes: list[PointCloud],
+    patch_shape: tuple[int, ...] | NDArray[Any],
+    normalise_function: Callable[..., Any] = no_op,
+    prefix: str = "",
+    verbose: bool = False,
+) -> list[Image]:
     r"""
     Function that extracts patches around the landmarks of the provided images.
 
@@ -326,7 +380,9 @@ def extract_patches(
     return parts_images
 
 
-def build_reference_frame(landmarks, boundary=3, group="source"):
+def build_reference_frame(
+    landmarks: PointCloud, boundary: int = 3, group: str = "source"
+) -> MaskedImage:
     r"""
     Builds a reference frame from a particular set of landmarks.
 
@@ -361,8 +417,11 @@ def build_reference_frame(landmarks, boundary=3, group="source"):
 
 
 def build_patch_reference_frame(
-    landmarks, boundary=3, group="source", patch_shape=(17, 17)
-):
+    landmarks: PointCloud,
+    boundary: int = 3,
+    group: str = "source",
+    patch_shape: tuple[int, int] = (17, 17),
+) -> MaskedImage:
     r"""
     Builds a patch-based reference frame from a particular set of landmarks.
 
@@ -396,7 +455,11 @@ def build_patch_reference_frame(
     )
 
 
-def densify_shapes(shapes, reference_frame, transform):
+def densify_shapes(
+    shapes: Sequence[PointCloud],
+    reference_frame: MaskedImage,
+    transform: WarpTransformFactory,
+) -> list[PointCloud]:
     r"""
     Function that densifies a set of sparse shapes given a reference frame.
 
@@ -426,7 +489,7 @@ def densify_shapes(shapes, reference_frame, transform):
     return dense_shapes
 
 
-def align_shapes(shapes):
+def align_shapes(shapes: Sequence[PointCloud]) -> list[PointCloud]:
     r"""
     Function that aligns a set of shapes by applying Generalized Procrustes
     Analysis.

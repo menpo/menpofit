@@ -1,7 +1,16 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
 from menpofit.result import (
     ParametricIterativeResult,
     MultiScaleParametricIterativeResult,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from numpy.typing import NDArray
 
 
 class AAMAlgorithmResult(ParametricIterativeResult):
@@ -42,14 +51,14 @@ class AAMAlgorithmResult(ParametricIterativeResult):
 
     def __init__(
         self,
-        shapes,
-        shape_parameters,
-        appearance_parameters,
-        initial_shape=None,
-        image=None,
-        gt_shape=None,
-        costs=None,
-    ):
+        shapes: Sequence[Any],
+        shape_parameters: Sequence[Any],
+        appearance_parameters: Sequence[NDArray[Any]] | None,
+        initial_shape: PointCloud | None = None,
+        image: Image | None = None,
+        gt_shape: PointCloud | None = None,
+        costs: Sequence[float] | None = None,
+    ) -> None:
         super(AAMAlgorithmResult, self).__init__(
             shapes=shapes,
             shape_parameters=shape_parameters,
@@ -61,7 +70,7 @@ class AAMAlgorithmResult(ParametricIterativeResult):
         self._appearance_parameters = appearance_parameters
 
     @property
-    def appearance_parameters(self):
+    def appearance_parameters(self) -> Sequence[NDArray[Any]] | None:
         r"""
         Returns the `list` of appearance parameters obtained at each iteration
         of the fitting process. The `list` includes the parameters of the
@@ -106,13 +115,13 @@ class AAMResult(MultiScaleParametricIterativeResult):
 
     def __init__(
         self,
-        results,
-        scales,
-        affine_transforms,
-        scale_transforms,
-        image=None,
-        gt_shape=None,
-    ):
+        results: Sequence[Any],
+        scales: Sequence[Any],
+        affine_transforms: Sequence[Any],
+        scale_transforms: Sequence[Any],
+        image: Image | None = None,
+        gt_shape: PointCloud | None = None,
+    ) -> None:
         super(AAMResult, self).__init__(
             results=results,
             scales=scales,
@@ -122,14 +131,14 @@ class AAMResult(MultiScaleParametricIterativeResult):
             gt_shape=gt_shape,
         )
         # Create appearance parameters list
-        self._appearance_parameters = None
+        self._appearance_parameters: list[NDArray[Any]] | None = None
         if results[0].appearance_parameters is not None:
             self._appearance_parameters = []
             for r in results:
                 self._appearance_parameters += r.appearance_parameters
 
     @property
-    def appearance_parameters(self):
+    def appearance_parameters(self) -> list[NDArray[Any]] | None:
         r"""
         Returns the `list` of appearance parameters obtained at each iteration
         of the fitting process. The `list` includes the parameters of the

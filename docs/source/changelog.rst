@@ -76,6 +76,13 @@ Fixes:
 - ``DlibERT`` could not be trained with NumPy 1.16 or newer: the points of a dlib detection
   were passed to ``np.vstack`` as a generator (`#137`_).
 
+**Type annotations** (`#142`_). Every function of menpofit is annotated (98.5% of the parameters
+and 98.9% of the return types; the rest are ``*args`` and ``**kwargs`` that pass through), and ``mypy``
+(``disallow_untyped_defs``) runs in CI against the types of menpo 0.13. The abstract methods of
+``ExpertEnsemble``, ``UnifiedAlgorithm`` and ``ModelDrivenTransform`` raise ``NotImplementedError`` instead of
+returning ``None``; ``GlobalSimilarityModel.set_target`` returns ``None`` as ``Targetable.set_target`` does;
+``menpofit.differentiable.ParametricWarp`` is the protocol the fitting algorithms need of a warp.
+
 **Bugs fixed** (`#143`_). ``mean_pupil_68_error`` and ``mean_pupil_49_error`` raised a ``TypeError``
 (they passed ``include_mapping`` to the labellers, which take ``return_mapping``);
 ``check_multi_scale_param`` raised an ``AttributeError`` (``collections.Iterable`` is gone since
@@ -92,6 +99,7 @@ given to an AAM interface directly, selected the single pixel with that index in
 
 Github Pull Requests
 ....................
+- `#142`_ Annotate every function and check the types in CI (@patricksnape)
 - `#143`_ Fix nine bugs found while typing (@patricksnape)
 - `#135`_ Fitters work on their own truncated copy of the model; use menpo's _inplace names (@patricksnape)
 - `#136`_ Docs: an example of how to build and fit every model, run by the tests (@patricksnape)
@@ -103,3 +111,4 @@ Github Pull Requests
 .. _#137: https://github.com/menpo/menpofit/pull/137
 .. _#138: https://github.com/menpo/menpofit/pull/138
 .. _#143: https://github.com/menpo/menpofit/pull/143
+.. _#142: https://github.com/menpo/menpofit/pull/142

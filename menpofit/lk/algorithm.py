@@ -1,7 +1,20 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 from scipy.linalg import norm
 import numpy as np
 
 from .result import LucasKanadeAlgorithmResult
+
+if TYPE_CHECKING:
+    from menpo.image.masked import MaskedImage
+    from menpofit.lk.residual import Residual
+    from menpofit.transform.homogeneous import DifferentiableAlignmentAffine
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.lk.result import LucasKanadeAlgorithmResult
+    from numpy.typing import NDArray
 
 
 # TODO: implement Inverse Additive Algorithm?
@@ -33,13 +46,21 @@ class LucasKanade(object):
         Value for checking the convergence of the optimization.
     """
 
-    def __init__(self, template, transform, residual, eps=10**-10):
+    def __init__(
+        self,
+        template: MaskedImage,
+        transform: DifferentiableAlignmentAffine,
+        residual: Residual,
+        eps: float = 10**-10,
+    ) -> None:
         self.template = template
         self.transform = transform
         self.residual = residual
         self.eps = eps
 
-    def warped_images(self, image, shapes):
+    def warped_images(
+        self, image: Image, shapes: list[PointCloud]
+    ) -> list[MaskedImage] | NDArray[Any]:
         r"""
         Given an input test image and a list of shapes, it warps the image
         into the shapes. This is useful for generating the warped images of a
@@ -75,8 +96,13 @@ class ForwardAdditive(LucasKanade):
     """
 
     def run(
-        self, image, initial_shape, gt_shape=None, max_iters=20, return_costs=False
-    ):
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+    ) -> LucasKanadeAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -173,7 +199,7 @@ class ForwardAdditive(LucasKanade):
             costs=costs,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Forward Additive Algorithm"
 
 
@@ -204,13 +230,19 @@ class ForwardCompositional(LucasKanade):
         Value for checking the convergence of the optimization.
     """
 
-    def __init__(self, template, transform, residual, eps=10**-10):
+    def __init__(
+        self,
+        template: MaskedImage,
+        transform: DifferentiableAlignmentAffine,
+        residual: Residual,
+        eps: float = 10**-10,
+    ) -> None:
         super(ForwardCompositional, self).__init__(
             template, transform, residual, eps=eps
         )
         self._precompute()
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # compute warp jacobian
         dW_dp = np.rollaxis(self.transform.d_dp(self.template.indices()), -1)
         self.dW_dp = dW_dp.reshape(
@@ -218,8 +250,13 @@ class ForwardCompositional(LucasKanade):
         )
 
     def run(
-        self, image, initial_shape, gt_shape=None, max_iters=20, return_costs=False
-    ):
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+    ) -> LucasKanadeAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -308,7 +345,7 @@ class ForwardCompositional(LucasKanade):
             costs=costs,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Forward Compositional Algorithm"
 
 
@@ -339,13 +376,19 @@ class InverseCompositional(LucasKanade):
         Value for checking the convergence of the optimization.
     """
 
-    def __init__(self, template, transform, residual, eps=10**-10):
+    def __init__(
+        self,
+        template: MaskedImage,
+        transform: DifferentiableAlignmentAffine,
+        residual: Residual,
+        eps: float = 10**-10,
+    ) -> None:
         super(InverseCompositional, self).__init__(
             template, transform, residual, eps=eps
         )
         self._precompute()
 
-    def _precompute(self):
+    def _precompute(self) -> None:
         # compute warp jacobian
         dW_dp = np.rollaxis(self.transform.d_dp(self.template.indices()), -1)
         dW_dp = dW_dp.reshape(dW_dp.shape[:1] + self.template.shape + dW_dp.shape[-1:])
@@ -355,8 +398,13 @@ class InverseCompositional(LucasKanade):
         self.H = self.residual.hessian(self.filtered_J, sdi2=J)
 
     def run(
-        self, image, initial_shape, gt_shape=None, max_iters=20, return_costs=False
-    ):
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+    ) -> LucasKanadeAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -440,5 +488,5 @@ class InverseCompositional(LucasKanade):
             costs=costs,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "Inverse Compositional Algorithm"

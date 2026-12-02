@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 from functools import partial
 
 from menpo.feature import no_op
@@ -23,6 +27,14 @@ from .base import (
     fit_parametric_shape,
 )
 
+if TYPE_CHECKING:
+    from menpo.image.base import Image
+    from menpo.shape.pointcloud import PointCloud
+    from collections.abc import Callable
+    from menpofit.differentiable import ParametricWarp
+    from menpofit.result import ParametricIterativeResult
+    from numpy.typing import NDArray
+
 
 class ParametricShapeSDAlgorithm(BaseSupervisedDescentAlgorithm):
     r"""
@@ -36,32 +48,49 @@ class ParametricShapeSDAlgorithm(BaseSupervisedDescentAlgorithm):
         choice is :map:`OrthoPDM`.
     """
 
-    def __init__(self, shape_model_cls=OrthoPDM):
+    def __init__(
+        self,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+    ) -> None:
         super(ParametricShapeSDAlgorithm, self).__init__()
         self.regressors = []
         self.shape_model_cls = shape_model_cls
-        self.shape_model = None
+        self.shape_model: ParametricWarp | None = None
 
     @property
-    def _multi_scale_fitter_result(self):
+    def _multi_scale_fitter_result(self) -> type[MultiScaleParametricIterativeResult]:
         # The result class to be used by a multi-scale fitter
         return MultiScaleParametricIterativeResult
 
-    def _compute_delta_x(self, gt_shapes, current_shapes):
+    def _compute_delta_x(
+        self, gt_shapes: list[PointCloud], current_shapes: list[list[PointCloud]]
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         # This is called first - so train shape model here
         if self.shape_model is None:
             self.shape_model = self.shape_model_cls(gt_shapes)
 
         return compute_parametric_delta_x(gt_shapes, current_shapes, self.shape_model)
 
-    def _update_estimates(self, estimated_delta_x, delta_x, gt_x, current_shapes):
+    def _update_estimates(
+        self,
+        estimated_delta_x: NDArray[Any],
+        delta_x: NDArray[Any],
+        gt_x: NDArray[Any],
+        current_shapes: list[list[PointCloud]],
+    ) -> None:
+        assert self.shape_model is not None  # set by _compute_delta_x
         update_parametric_estimates(
             estimated_delta_x, delta_x, gt_x, current_shapes, self.shape_model
         )
 
     def _compute_training_features(
-        self, images, gt_shapes, current_shapes, prefix="", verbose=False
-    ):
+        self,
+        images: list[Image],
+        gt_shapes: list[PointCloud],
+        current_shapes: list[list[PointCloud]],
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> NDArray[Any]:
         # initialize sample counter
         return features_per_image(
             images,
@@ -72,12 +101,21 @@ class ParametricShapeSDAlgorithm(BaseSupervisedDescentAlgorithm):
             verbose=verbose,
         )
 
-    def _compute_test_features(self, image, current_shape):
+    def _compute_test_features(
+        self, image: Image, current_shape: PointCloud
+    ) -> NDArray[Any]:
         return features_per_patch(
             image, current_shape, self.patch_shape, self.patch_features
         )
 
-    def run(self, image, initial_shape, gt_shape=None, return_costs=False, **kwargs):
+    def run(
+        self,
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        return_costs: bool = False,
+        **kwargs: Any,
+    ) -> ParametricIterativeResult:
         r"""
         Run the algorithm to an image given an initial shape.
 
@@ -108,14 +146,15 @@ class ParametricShapeSDAlgorithm(BaseSupervisedDescentAlgorithm):
 
     def _print_regression_info(
         self,
-        _,
-        gt_shapes,
-        n_perturbations,
-        delta_x,
-        estimated_delta_x,
-        level_index,
-        prefix="",
-    ):
+        _: PointCloud,
+        gt_shapes: list[PointCloud],
+        n_perturbations: int,
+        delta_x: NDArray[Any],
+        estimated_delta_x: NDArray[Any],
+        level_index: int,
+        prefix: str = "",
+    ) -> None:
+        assert self.shape_model is not None  # set by _compute_delta_x
         print_parametric_info(
             self.shape_model,
             gt_shapes,
@@ -156,14 +195,14 @@ class ParametricShapeNewton(ParametricShapeSDAlgorithm):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        shape_model_cls=OrthoPDM,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+    ) -> None:
         super(ParametricShapeNewton, self).__init__(shape_model_cls=shape_model_cls)
 
         self._regressor_cls = partial(IRLRegression, alpha=alpha, bias=bias)
@@ -203,15 +242,15 @@ class ParametricShapeGaussNewton(ParametricShapeSDAlgorithm):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        shape_model_cls=OrthoPDM,
-        compute_error=euclidean_bb_normalised_error,
-        alpha=0,
-        bias=True,
-        alpha2=0,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        alpha: float = 0,
+        bias: bool = True,
+        alpha2: int = 0,
+    ) -> None:
         super(ParametricShapeGaussNewton, self).__init__(
             shape_model_cls=shape_model_cls
         )
@@ -253,14 +292,14 @@ class ParametricShapeOptimalRegression(ParametricShapeSDAlgorithm):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        shape_model_cls=OrthoPDM,
-        compute_error=euclidean_bb_normalised_error,
-        variance=None,
-        bias=True,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        variance: float | None = None,
+        bias: bool = True,
+    ) -> None:
         super(ParametricShapeOptimalRegression, self).__init__(
             shape_model_cls=shape_model_cls
         )
@@ -306,14 +345,14 @@ class ParametricShapePCRRegression(ParametricShapeSDAlgorithm):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        shape_model_cls=OrthoPDM,
-        compute_error=euclidean_bb_normalised_error,
-        variance=None,
-        bias=True,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        variance: float | None = None,
+        bias: bool = True,
+    ) -> None:
         super(ParametricShapePCRRegression, self).__init__(
             shape_model_cls=shape_model_cls
         )
@@ -353,14 +392,14 @@ class ParametricShapeOPPRegression(ParametricShapeSDAlgorithm):
 
     def __init__(
         self,
-        patch_features=no_op,
-        patch_shape=(17, 17),
-        n_iterations=3,
-        shape_model_cls=OrthoPDM,
-        compute_error=euclidean_bb_normalised_error,
-        whiten=False,
-        bias=True,
-    ):
+        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
+        patch_shape: tuple[int, ...] = (17, 17),
+        n_iterations: int = 3,
+        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
+        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
+        whiten: bool = False,
+        bias: bool = True,
+    ) -> None:
         super(ParametricShapeOPPRegression, self).__init__(
             shape_model_cls=shape_model_cls
         )

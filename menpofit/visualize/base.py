@@ -1,15 +1,41 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING, cast
+
 import numpy as np
 
 from menpofit.error import compute_cumulative_error
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.visualize.types import (
+        Colours,
+        FigureId,
+        FigureSize,
+        FontName,
+        FontStyle,
+        FontWeight,
+        Limits,
+        LineStyle,
+        MarkerStyle,
+        Ticks,
+    )
+    from menpo.image.base import Image
+    from menpo.visualize.viewmatplotlib import MatplotlibRenderer
+    from menpo.visualize.base import Renderer
 
-def _check_multi_argument(arg, n_objects, dtypes, error_str):
+
+def _check_multi_argument(
+    arg: object,
+    n_objects: int,
+    dtypes: type | None | list[type | None],
+    error_str: str,
+) -> list[Any]:
     # check argument's dtype with provided dtypes
-    if not isinstance(dtypes, list):
-        dtypes = [dtypes]
+    dtype_list = dtypes if isinstance(dtypes, list) else [dtypes]
     is_dtype = False
-    for t in dtypes:
-        if (t is None and arg is None) or isinstance(arg, t):
+    for t in dtype_list:
+        if (t is None and arg is None) or (t is not None and isinstance(arg, t)):
             is_dtype = True
     # fix provided argument
     if is_dtype:
@@ -25,67 +51,67 @@ def _check_multi_argument(arg, n_objects, dtypes, error_str):
 
 
 def view_image_multiple_landmarks(
-    image,
-    groups,
-    with_labels=None,
-    figure_id=None,
-    new_figure=False,
-    subplots_enabled=True,
-    subplots_titles=None,
-    render_image=True,
-    render_landmarks=True,
-    masked=True,
-    channels=None,
-    interpolation="bilinear",
-    cmap_name=None,
-    alpha=1.0,
-    image_view=True,
-    render_lines=True,
-    line_style="-",
-    line_width=1,
-    line_colour="r",
-    render_markers=True,
-    marker_style="o",
-    marker_size=5,
-    marker_edge_width=1,
-    marker_edge_colour="k",
-    marker_face_colour="r",
-    render_numbering=False,
-    numbers_horizontal_align="center",
-    numbers_vertical_align="bottom",
-    numbers_font_name="sans-serif",
-    numbers_font_size=10,
-    numbers_font_style="normal",
-    numbers_font_weight="normal",
-    numbers_font_colour="k",
-    render_legend=True,
-    legend_title="",
-    legend_font_name="sans-serif",
-    legend_font_style="normal",
-    legend_font_size=10,
-    legend_font_weight="normal",
-    legend_marker_scale=None,
-    legend_location=2,
-    legend_bbox_to_anchor=(1.05, 1.0),
-    legend_border_axes_pad=None,
-    legend_n_columns=1,
-    legend_horizontal_spacing=None,
-    legend_vertical_spacing=None,
-    legend_border=True,
-    legend_border_padding=None,
-    legend_shadow=False,
-    legend_rounded_corners=False,
-    render_axes=False,
-    axes_font_name="sans-serif",
-    axes_font_size=10,
-    axes_font_style="normal",
-    axes_font_weight="normal",
-    axes_x_limits=None,
-    axes_y_limits=None,
-    axes_x_ticks=None,
-    axes_y_ticks=None,
-    figure_size=(7, 7),
-):
+    image: Image,
+    groups: Sequence[str],
+    with_labels: str | list[str] | list[list[str]] | None = None,
+    figure_id: FigureId | None = None,
+    new_figure: bool = False,
+    subplots_enabled: bool = True,
+    subplots_titles: dict[str, str] | None = None,
+    render_image: bool = True,
+    render_landmarks: bool = True,
+    masked: bool = True,
+    channels: int | Sequence[int] | str | None = None,
+    interpolation: str = "bilinear",
+    cmap_name: str | None = None,
+    alpha: float = 1.0,
+    image_view: bool = True,
+    render_lines: bool | Sequence[bool] = True,
+    line_style: LineStyle | Sequence[LineStyle] = "-",
+    line_width: float | Sequence[float] = 1,
+    line_colour: Colours | Sequence[Colours | None] | None = "r",
+    render_markers: bool | Sequence[bool] = True,
+    marker_style: MarkerStyle | Sequence[MarkerStyle] = "o",
+    marker_size: float | Sequence[float] = 5,
+    marker_edge_width: float | Sequence[float] = 1,
+    marker_edge_colour: Colours | Sequence[Colours | None] | None = "k",
+    marker_face_colour: Colours | Sequence[Colours | None] | None = "r",
+    render_numbering: bool = False,
+    numbers_horizontal_align: str = "center",
+    numbers_vertical_align: str = "bottom",
+    numbers_font_name: FontName = "sans-serif",
+    numbers_font_size: float = 10,
+    numbers_font_style: FontStyle = "normal",
+    numbers_font_weight: FontWeight = "normal",
+    numbers_font_colour: Colours | None = "k",
+    render_legend: bool = True,
+    legend_title: str = "",
+    legend_font_name: FontName = "sans-serif",
+    legend_font_style: FontStyle = "normal",
+    legend_font_size: float = 10,
+    legend_font_weight: FontWeight = "normal",
+    legend_marker_scale: float | None = None,
+    legend_location: int | str = 2,
+    legend_bbox_to_anchor: tuple[float, float] = (1.05, 1.0),
+    legend_border_axes_pad: float | None = None,
+    legend_n_columns: int = 1,
+    legend_horizontal_spacing: float | None = None,
+    legend_vertical_spacing: float | None = None,
+    legend_border: bool = True,
+    legend_border_padding: float | None = None,
+    legend_shadow: bool = False,
+    legend_rounded_corners: bool = False,
+    render_axes: bool = False,
+    axes_font_name: FontName = "sans-serif",
+    axes_font_size: float = 10,
+    axes_font_style: FontStyle = "normal",
+    axes_font_weight: FontWeight = "normal",
+    axes_x_limits: Limits | None = None,
+    axes_y_limits: Limits | None = None,
+    axes_x_ticks: Ticks | None = None,
+    axes_y_ticks: Ticks | None = None,
+    figure_size: FigureSize = (7, 7),
+) -> MatplotlibRenderer:
     """
     Visualize an image with its attached landmark groups. The method can
     visualize multiple landmark groups on the same figure either on subplots
@@ -354,70 +380,70 @@ def view_image_multiple_landmarks(
     mask_arguments = {"masked": masked} if isinstance(image, MaskedImage) else {}
 
     # Parse arguments
-    render_lines = _check_multi_argument(
+    render_lines_list = _check_multi_argument(
         render_lines,
         len(groups),
         bool,
         "render_lines must be a bool or a list of bool with length equal "
         "to the number of landmark groups",
     )
-    line_style = _check_multi_argument(
+    line_style_list = _check_multi_argument(
         line_style,
         len(groups),
         str,
         "line_style must be a str or a list of str with length equal "
         "to the number of landmark groups",
     )
-    line_width = _check_multi_argument(
+    line_width_list = _check_multi_argument(
         line_width,
         len(groups),
         [int, float],
         "line_width must be an int/float or a list of int/float with "
         "length equal to the number of landmark groups",
     )
-    line_colour = _check_colours_list(
+    line_colour_list = _check_colours_list(
         True,
         line_colour,
         len(groups),
         "line_colour must be a colour value or a list of colours with "
         "length equal to the number of landmark groups",
     )
-    render_markers = _check_multi_argument(
+    render_markers_list = _check_multi_argument(
         render_markers,
         len(groups),
         bool,
         "render_markers must be a bool or a list of bool with length equal "
         "to the number of landmark groups",
     )
-    marker_style = _check_multi_argument(
+    marker_style_list = _check_multi_argument(
         marker_style,
         len(groups),
         str,
         "marker_style must be a str or a list of str with length equal "
         "to the number of landmark groups",
     )
-    marker_size = _check_multi_argument(
+    marker_size_list = _check_multi_argument(
         marker_size,
         len(groups),
         [int, float],
         "marker_size must be an int/float or a list of int/float with "
         "length equal to the number of landmark groups",
     )
-    marker_edge_width = _check_multi_argument(
+    marker_edge_width_list = _check_multi_argument(
         marker_edge_width,
         len(groups),
         [int, float],
         "marker_edge_width must be an int/float or a list of int/float "
         "with length equal to the number of landmark groups",
     )
-    marker_edge_colour = _check_colours_list(
+    marker_edge_colour_list = _check_colours_list(
         True,
         marker_edge_colour,
         len(groups),
         "marker_edge_colour must be a colour value or a list of colours "
         "with length equal to the number of landmark groups",
     )
-    marker_face_colour = _check_colours_list(
+    marker_face_colour_list = _check_colours_list(
         True,
         marker_face_colour,
         len(groups),
@@ -427,13 +453,14 @@ def view_image_multiple_landmarks(
     if with_labels is None or (
         isinstance(with_labels, list) and isinstance(with_labels[0], str)
     ):
-        with_labels = [with_labels] * len(groups)
+        with_labels_list = [with_labels] * len(groups)
     elif isinstance(with_labels, list) and isinstance(with_labels[0], list):
         if len(with_labels) != len(groups):
             raise ValueError(
                 "with_labels must be a list of length equal to "
                 "the number of landmark groups"
             )
+        with_labels_list = list(with_labels)
     else:
         raise ValueError(
             "with_labels must be a list of length equal to "
@@ -472,20 +499,20 @@ def view_image_multiple_landmarks(
                 renderer = image.view_landmarks(
                     channels=channels,
                     group=group,
-                    with_labels=with_labels[k],
+                    with_labels=with_labels_list[k],
                     without_labels=None,
                     figure_id=renderer.figure_id,
                     new_figure=False,
-                    render_lines=render_lines[k],
-                    line_style=line_style[k],
-                    line_width=line_width[k],
-                    line_colour=line_colour[k],
-                    render_markers=render_markers[k],
-                    marker_style=marker_style[k],
-                    marker_size=marker_size[k],
-                    marker_edge_width=marker_edge_width[k],
-                    marker_edge_colour=marker_edge_colour[k],
-                    marker_face_colour=marker_face_colour[k],
+                    render_lines=render_lines_list[k],
+                    line_style=line_style_list[k],
+                    line_width=line_width_list[k],
+                    line_colour=line_colour_list[k],
+                    render_markers=render_markers_list[k],
+                    marker_style=marker_style_list[k],
+                    marker_size=marker_size_list[k],
+                    marker_edge_width=marker_edge_width_list[k],
+                    marker_edge_colour=marker_edge_colour_list[k],
+                    marker_face_colour=marker_face_colour_list[k],
                     render_numbering=render_numbering,
                     numbers_horizontal_align=numbers_horizontal_align,
                     numbers_vertical_align=numbers_vertical_align,
@@ -537,11 +564,11 @@ def view_image_multiple_landmarks(
                     }
 
                     # display legend on side
-                    plt.gca().legend(
+                    plt.gca().legend(  # type: ignore[misc]  # matplotlib's overloads of legend
                         [subplots_titles[g] for g in groups],
                         title=legend_title,
                         prop=prop,
-                        loc=legend_location,
+                        loc=legend_location,  # type: ignore[arg-type]  # a number or a name that matplotlib knows
                         bbox_to_anchor=legend_bbox_to_anchor,
                         borderaxespad=legend_border_axes_pad,
                         ncol=legend_n_columns,
@@ -596,16 +623,16 @@ def view_image_multiple_landmarks(
                         )
                 image.landmarks[group].view(
                     image_view=image_view,
-                    render_lines=render_lines[k],
-                    line_style=line_style[k],
-                    line_width=line_width[k],
-                    line_colour=line_colour[k],
-                    render_markers=render_markers[k],
-                    marker_style=marker_style[k],
-                    marker_size=marker_size[k],
-                    marker_edge_width=marker_edge_width[k],
-                    marker_edge_colour=marker_edge_colour[k],
-                    marker_face_colour=marker_face_colour[k],
+                    render_lines=render_lines_list[k],
+                    line_style=line_style_list[k],
+                    line_width=line_width_list[k],
+                    line_colour=line_colour_list[k],
+                    render_markers=render_markers_list[k],
+                    marker_style=marker_style_list[k],
+                    marker_size=marker_size_list[k],
+                    marker_edge_width=marker_edge_width_list[k],
+                    marker_edge_colour=marker_edge_colour_list[k],
+                    marker_face_colour=marker_face_colour_list[k],
                     render_axes=render_axes,
                     axes_font_name=axes_font_name,
                     axes_font_size=axes_font_size,
@@ -628,11 +655,11 @@ def view_image_multiple_landmarks(
                     }
 
                     # display legend on side
-                    plt.gca().legend(
+                    plt.gca().legend(  # type: ignore[misc]  # matplotlib's overloads of legend
                         [subplots_titles[g] for g in groups],
                         title=legend_title,
                         prop=prop,
-                        loc=legend_location,
+                        loc=legend_location,  # type: ignore[arg-type]  # a number or a name that matplotlib knows
                         bbox_to_anchor=legend_bbox_to_anchor,
                         borderaxespad=legend_border_axes_pad,
                         ncol=legend_n_columns,
@@ -649,55 +676,55 @@ def view_image_multiple_landmarks(
 
 
 def plot_cumulative_error_distribution(
-    errors,
-    error_range=None,
-    figure_id=None,
-    new_figure=False,
-    title="Cumulative Error Distribution",
-    x_label="Normalized Point-to-Point Error",
-    y_label="Images Proportion",
-    legend_entries=None,
-    render_lines=True,
-    line_colour=None,
-    line_style="-",
-    line_width=2,
-    render_markers=True,
-    marker_style="s",
-    marker_size=7,
-    marker_face_colour="w",
-    marker_edge_colour=None,
-    marker_edge_width=2,
-    render_legend=True,
-    legend_title=None,
-    legend_font_name="sans-serif",
-    legend_font_style="normal",
-    legend_font_size=10,
-    legend_font_weight="normal",
-    legend_marker_scale=1.0,
-    legend_location=2,
-    legend_bbox_to_anchor=(1.05, 1.0),
-    legend_border_axes_pad=1.0,
-    legend_n_columns=1,
-    legend_horizontal_spacing=1.0,
-    legend_vertical_spacing=1.0,
-    legend_border=True,
-    legend_border_padding=0.5,
-    legend_shadow=False,
-    legend_rounded_corners=False,
-    render_axes=True,
-    axes_font_name="sans-serif",
-    axes_font_size=10,
-    axes_font_style="normal",
-    axes_font_weight="normal",
-    axes_x_limits=None,
-    axes_y_limits=None,
-    axes_x_ticks=None,
-    axes_y_ticks=None,
-    figure_size=(7, 7),
-    render_grid=True,
-    grid_line_style="--",
-    grid_line_width=0.5,
-):
+    errors: Sequence[float] | Sequence[Sequence[float]],
+    error_range: Sequence[float] | None = None,
+    figure_id: FigureId | None = None,
+    new_figure: bool = False,
+    title: str = "Cumulative Error Distribution",
+    x_label: str = "Normalized Point-to-Point Error",
+    y_label: str = "Images Proportion",
+    legend_entries: Sequence[str] | None = None,
+    render_lines: bool | list[bool] = True,
+    line_colour: Colours | None = None,
+    line_style: LineStyle = "-",
+    line_width: float | list[float] = 2,
+    render_markers: bool | list[bool] = True,
+    marker_style: MarkerStyle = "s",
+    marker_size: float | list[float] = 7,
+    marker_face_colour: Colours | None = "w",
+    marker_edge_colour: Colours | None = None,
+    marker_edge_width: float | list[float] = 2,
+    render_legend: bool = True,
+    legend_title: str | None = None,
+    legend_font_name: FontName = "sans-serif",
+    legend_font_style: FontStyle = "normal",
+    legend_font_size: float = 10,
+    legend_font_weight: FontWeight = "normal",
+    legend_marker_scale: float | None = 1.0,
+    legend_location: int | str = 2,
+    legend_bbox_to_anchor: tuple[float, float] = (1.05, 1.0),
+    legend_border_axes_pad: float | None = 1.0,
+    legend_n_columns: int = 1,
+    legend_horizontal_spacing: float | None = 1.0,
+    legend_vertical_spacing: float | None = 1.0,
+    legend_border: bool = True,
+    legend_border_padding: float | None = 0.5,
+    legend_shadow: bool = False,
+    legend_rounded_corners: bool = False,
+    render_axes: bool = True,
+    axes_font_name: FontName = "sans-serif",
+    axes_font_size: float = 10,
+    axes_font_style: FontStyle = "normal",
+    axes_font_weight: FontWeight = "normal",
+    axes_x_limits: Limits | None = None,
+    axes_y_limits: Limits | None = None,
+    axes_x_ticks: Ticks | None = None,
+    axes_y_ticks: Ticks | None = None,
+    figure_size: FigureSize = (7, 7),
+    render_grid: bool = True,
+    grid_line_style: LineStyle = "--",
+    grid_line_width: float = 0.5,
+) -> Renderer:
     r"""
     Plot the cumulative error distribution (CED) of the provided fitting errors.
 
@@ -909,14 +936,16 @@ def plot_cumulative_error_distribution(
     from menpo.visualize import plot_curve
 
     # make sure that errors is a list even with one list member
-    if not isinstance(errors[0], list):
-        errors = [errors]
+    errors_list = cast(
+        "Sequence[Sequence[float]]",
+        errors if isinstance(errors[0], list) else [errors],
+    )
 
     # create x and y axes lists
     if error_range is None:
         error_range = [0.0, 0.101, 0.005]
     x_axis = list(np.arange(error_range[0], error_range[1], error_range[2]))
-    ceds = [compute_cumulative_error(e, x_axis) for e in errors]
+    ceds = [compute_cumulative_error(e, x_axis) for e in errors_list]
 
     # parse legend_entries, axes_x_limits and axes_y_limits
     if legend_entries is None:
@@ -953,7 +982,7 @@ def plot_cumulative_error_distribution(
         marker_edge_colour=marker_edge_colour,
         marker_edge_width=marker_edge_width,
         render_legend=render_legend,
-        legend_title=legend_title,
+        legend_title=legend_title or "",
         legend_font_name=legend_font_name,
         legend_font_style=legend_font_style,
         legend_font_size=legend_font_size,

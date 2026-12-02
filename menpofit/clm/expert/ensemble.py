@@ -1,4 +1,7 @@
-from __future__ import division
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
 from functools import partial
 import numpy as np
 from scipy.stats import multivariate_normal
@@ -14,6 +17,10 @@ from menpofit.visualize import print_progress
 
 from .base import IncrementalCorrelationFilterThinWrapper, probability_map
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from numpy.typing import NDArray
+
 
 channel_normalize_norm = partial(
     normalize_norm, mode="per_channel", error_on_divide_by_zero=False
@@ -27,24 +34,24 @@ class ExpertEnsemble(object):
     """
 
     @property
-    def n_experts(self):
+    def n_experts(self) -> int:
         r"""
         Returns the number of experts.
 
         :type: `int`
         """
-        pass
+        raise NotImplementedError()
 
     @property
-    def search_shape(self):
+    def search_shape(self) -> tuple[int, int]:
         r"""
         Returns the search shape (`patch_shape`).
 
         :type: (`int`, `int`)
         """
-        pass
+        raise NotImplementedError()
 
-    def predict_response(self, image, shape):
+    def predict_response(self, image: Image, shape: PointCloud) -> NDArray[Any]:
         r"""
         Method for predicting the response of the experts on a given image.
 
@@ -61,9 +68,9 @@ class ExpertEnsemble(object):
         response : ``(n_experts, 1, height, width)`` `ndarray`
             The response of each expert.
         """
-        pass
+        raise NotImplementedError()
 
-    def predict_probability(self, image, shape):
+    def predict_probability(self, image: Image, shape: PointCloud) -> NDArray[Any]:
         r"""
         Method for predicting the probability map of the response experts on a
         given image. Note that the provided shape must have the same number of
@@ -94,8 +101,30 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
     Base class for defining an ensemble of convolution-based patch experts.
     """
 
+    # what a subclass sets up in its constructor and in ``_train``
+    patch_shape: tuple[int, int]
+    context_shape: tuple[int, int]
+    patch_normalisation: Callable[..., Any]
+    sample_offsets: NDArray[Any] | None
+    cosine_mask: bool
+    response: NDArray[Any]
+    fft_padded_filters: NDArray[Any]
+    auto_correlations: NDArray[Any]
+    cross_correlations: NDArray[Any]
+    n_images: int
+
+    def _train(
+        self,
+        images: Sequence[Image],
+        shapes: Sequence[PointCloud],
+        prefix: str = "",
+        verbose: bool = False,
+        increment: bool = False,
+    ) -> None:
+        raise NotImplementedError
+
     @property
-    def n_experts(self):
+    def n_experts(self) -> int:
         r"""
         Returns the number of experts.
 
@@ -104,7 +133,7 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
         return self.fft_padded_filters.shape[0]
 
     @property
-    def n_sample_offsets(self):
+    def n_sample_offsets(self) -> int:
         r"""
         Returns the number of offsets that are sampled within a patch.
 
@@ -116,7 +145,7 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
             return 1
 
     @property
-    def padded_size(self):
+    def padded_size(self) -> tuple[Any, ...]:
         r"""
         Returns the convolution pad size, i.e. ``floor(1.5 * patch_shape - 1)``.
 
@@ -126,7 +155,7 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
         return tuple(pad_size)
 
     @property
-    def search_shape(self):
+    def search_shape(self) -> tuple[int, int]:
         r"""
         Returns the search shape (`patch_shape`).
 
@@ -134,7 +163,13 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
         """
         return self.patch_shape
 
-    def increment(self, images, shapes, prefix="", verbose=False):
+    def increment(
+        self,
+        images: Sequence[Image],
+        shapes: Sequence[PointCloud],
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> None:
         r"""
         Increments the learned ensemble of convolution-based experts given a new
         set of training data.
@@ -154,13 +189,13 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
         self._train(images, shapes, prefix=prefix, verbose=verbose, increment=True)
 
     @property
-    def spatial_filter_images(self):
+    def spatial_filter_images(self) -> list[Image]:
         r"""
         Returns a `list` of `n_experts` filter images on the spatial domain.
 
         :type: `list` of `menpo.image.Image`
         """
-        filter_images = []
+        filter_images: list[Image] = []
         for fft_padded_filter in self.fft_padded_filters:
             spatial_filter = np.real(ifft2(fft_padded_filter))
             spatial_filter = crop(spatial_filter, self.patch_shape)[:, ::-1, ::-1]
@@ -168,13 +203,13 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
         return filter_images
 
     @property
-    def frequency_filter_images(self):
+    def frequency_filter_images(self) -> list[Image]:
         r"""
         Returns a `list` of `n_experts` filter images on the frequency domain.
 
         :type: `list` of `menpo.image.Image`
         """
-        filter_images = []
+        filter_images: list[Image] = []
         for fft_padded_filter in self.fft_padded_filters:
             spatial_filter = np.real(ifft2(fft_padded_filter))
             spatial_filter = crop(spatial_filter, self.patch_shape)[:, ::-1, ::-1]
@@ -182,13 +217,15 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
             filter_images.append(Image(frequency_filter))
         return filter_images
 
-    def _extract_patch(self, image, landmark):
+    def _extract_patch(self, image: Image, landmark: PointCloud) -> NDArray[Any]:
         # Extract patch from image
-        patch = image.extract_patches(
-            landmark,
-            patch_shape=self.patch_shape,
-            sample_offsets=self.sample_offsets,
-            as_single_array=True,
+        patch = np.asarray(
+            image.extract_patches(
+                landmark,
+                patch_shape=self.patch_shape,
+                sample_offsets=self.sample_offsets,
+                as_single_array=True,
+            )
         )
         # Reshape patch
         # patch: (offsets x ch) x h x w
@@ -196,14 +233,16 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
         # Normalise patch
         return self.patch_normalisation(patch)
 
-    def _extract_patches(self, image, shape):
+    def _extract_patches(self, image: Image, shape: PointCloud) -> NDArray[Any]:
         # Obtain patch ensemble, the whole shape is used to extract patches
         # from all landmarks at once
-        patches = image.extract_patches(
-            shape,
-            patch_shape=self.patch_shape,
-            sample_offsets=self.sample_offsets,
-            as_single_array=True,
+        patches = np.asarray(
+            image.extract_patches(
+                shape,
+                patch_shape=self.patch_shape,
+                sample_offsets=self.sample_offsets,
+                as_single_array=True,
+            )
         )
         # Reshape patches
         # patches: n_patches x (n_offsets x n_channels) x height x width
@@ -211,7 +250,7 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
         # Normalise patches
         return self.patch_normalisation(patches)
 
-    def predict_response(self, image, shape):
+    def predict_response(self, image: Image, shape: PointCloud) -> NDArray[Any]:
         r"""
         Method for predicting the response of the experts on a given image. Note
         that the provided shape must have the same number of points as the
@@ -277,18 +316,20 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
 
     def __init__(
         self,
-        images,
-        shapes,
-        icf_cls=IncrementalCorrelationFilterThinWrapper,
-        patch_shape=(17, 17),
-        context_shape=(34, 34),
-        response_covariance=3,
-        patch_normalisation=channel_normalize_norm,
-        cosine_mask=True,
-        sample_offsets=None,
-        prefix="",
-        verbose=False,
-    ):
+        images: Sequence[Image],
+        shapes: Sequence[PointCloud],
+        icf_cls: Callable[
+            [], IncrementalCorrelationFilterThinWrapper
+        ] = IncrementalCorrelationFilterThinWrapper,
+        patch_shape: tuple[int, int] = (17, 17),
+        context_shape: tuple[int, int] = (34, 34),
+        response_covariance: int = 3,
+        patch_normalisation: Callable[..., Any] = channel_normalize_norm,
+        cosine_mask: bool = True,
+        sample_offsets: NDArray[Any] | None = None,
+        prefix: str = "",
+        verbose: bool = False,
+    ) -> None:
         # TODO: check parameters?
         # Set parameters
         self._icf = icf_cls()
@@ -311,13 +352,15 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
         # Train ensemble of correlation filter experts
         self._train(images, shapes, verbose=verbose, prefix=prefix)
 
-    def _extract_patch(self, image, landmark):
+    def _extract_patch(self, image: Image, landmark: PointCloud) -> NDArray[Any]:
         # Extract patch from image
-        patch = image.extract_patches(
-            landmark,
-            patch_shape=self.context_shape,
-            sample_offsets=self.sample_offsets,
-            as_single_array=True,
+        patch = np.asarray(
+            image.extract_patches(
+                landmark,
+                patch_shape=self.context_shape,
+                sample_offsets=self.sample_offsets,
+                as_single_array=True,
+            )
         )
         # Reshape patch
         # patch: (offsets x ch) x h x w
@@ -329,7 +372,14 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
             patch = self._cosine_mask * patch
         return patch
 
-    def _train(self, images, shapes, prefix="", verbose=False, increment=False):
+    def _train(
+        self,
+        images: Sequence[Image],
+        shapes: Sequence[PointCloud],
+        prefix: str = "",
+        verbose: bool = False,
+        increment: bool = False,
+    ) -> None:
         # Define print_progress partial
         wrap = partial(
             print_progress,
@@ -341,9 +391,6 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
         # If increment is False, we need to initialise/reset the ensemble of
         # experts
         if not increment:
-            self.fft_padded_filters = []
-            self.auto_correlations = []
-            self.cross_correlations = []
             # Set number of images
             self.n_images = len(images)
         else:
@@ -354,11 +401,11 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
         n_experts = shapes[0].n_points
 
         # Train ensemble of correlation filter experts
-        fft_padded_filters = []
-        auto_correlations = []
-        cross_correlations = []
+        fft_padded_filters: list[NDArray[Any]] = []
+        auto_correlations: list[NDArray[Any]] = []
+        cross_correlations: list[NDArray[Any]] = []
         for i in wrap(range(n_experts)):
-            patches = []
+            patches: list[NDArray[Any]] = []
             for image, shape in zip(images, shapes):
                 # Select the appropriate landmark
                 landmark = PointCloud([shape.points[i]])
@@ -402,7 +449,7 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
         self.auto_correlations = np.asarray(auto_correlations)
         self.cross_correlations = np.asarray(cross_correlations)
 
-    def __str__(self):
+    def __str__(self) -> str:
         cls_str = r"""Ensemble of Correlation Filter Experts
  - {n_experts} experts
  - {icf_cls} class
@@ -422,7 +469,9 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
         return cls_str
 
 
-def generate_gaussian_response(patch_shape, response_covariance):
+def generate_gaussian_response(
+    patch_shape: Sequence[Any], response_covariance: int
+) -> NDArray[Any]:
     r"""
     Method that generates a Gaussian response (probability density function)
     given the desired shape and a covariance value.
@@ -444,7 +493,7 @@ def generate_gaussian_response(patch_shape, response_covariance):
     return mvn.pdf(grid)
 
 
-def generate_cosine_mask(patch_shape):
+def generate_cosine_mask(patch_shape: Sequence[Any]) -> NDArray[Any]:
     r"""
     Function that generates a cosine mask (Hanning window).
 

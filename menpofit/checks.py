@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING, TypeVar, cast
+
 import copy
 import warnings
 import collections.abc as collections_abc
@@ -8,8 +12,19 @@ from menpo.base import name_of_callable
 from menpo.shape import TriMesh
 from menpo.transform import PiecewiseAffine
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from menpo.image.base import Image
+    from menpo.shape.graph import Graph
+    from menpo.shape import PointCloud
+    from numpy.typing import NDArray
+    from menpo.shape.mesh.base import TriMesh
 
-def check_diagonal(diagonal):
+
+M = TypeVar("M")
+
+
+def check_diagonal(diagonal: float | None) -> float | None:
     r"""
     Checks that the diagonal length used to normalize the images' size is
     ``>= 20``.
@@ -34,7 +49,9 @@ def check_diagonal(diagonal):
     return diagonal
 
 
-def check_landmark_trilist(image, transform, group=None):
+def check_landmark_trilist(
+    image: Image, transform: object, group: str | None = None
+) -> None:
     r"""
     Checks that the provided image has a triangulated shape (thus an isntance of
     `menpo.shape.TriMesh`) and the transform is `menpo.transform.PiecewiseAffine`
@@ -59,7 +76,7 @@ def check_landmark_trilist(image, transform, group=None):
     check_trilist(shape, transform)
 
 
-def check_trilist(shape, transform):
+def check_trilist(shape: PointCloud, transform: object) -> None:
     r"""
     Checks that the provided shape is triangulated (thus an isntance of
     `menpo.shape.TriMesh`) and the transform is `menpo.transform.PiecewiseAffine`
@@ -87,7 +104,7 @@ def check_trilist(shape, transform):
         )
 
 
-def check_scales(scales):
+def check_scales(scales: float | Sequence[Any] | str) -> list[Any]:
     r"""
     Checks that the provided `scales` argument is either `int` or `float` or an
     iterable of those. It makes sure that it returns a `list` of `scales`.
@@ -117,7 +134,12 @@ def check_scales(scales):
         raise ValueError("scales must be an int/float or a list/tuple of int/float")
 
 
-def check_multi_scale_param(n_scales, types, param_name, param):
+def check_multi_scale_param(
+    n_scales: int,
+    types: type | tuple[type, ...],
+    param_name: str,
+    param: object,
+) -> list[Any]:
     r"""
     General function for checking a parameter defined for multiple scales. It
     raises an error if the parameter is not an iterable with the correct size and
@@ -158,18 +180,21 @@ def check_multi_scale_param(n_scales, types, param_name, param):
         raise ValueError(error_msg)
 
     # Must be an iterable object
-    len_param = len(param)
-    isinstance_all_in_param = all(isinstance(p, types) for p in param)
+    param_list = list(param)
+    len_param = len(param_list)
+    isinstance_all_in_param = all(isinstance(p, types) for p in param_list)
 
     if len_param == 1 and isinstance_all_in_param:
-        return list(param) * n_scales
+        return param_list * n_scales
     elif len_param == n_scales and isinstance_all_in_param:
-        return list(param)
+        return param_list
     else:
         raise ValueError(error_msg)
 
 
-def check_callable(callables, n_scales):
+def check_callable(
+    callables: Callable[..., Any] | Sequence[Callable[..., Any]], n_scales: int
+) -> list[Callable[..., Any]]:
     r"""
     Checks the callable type per level.
 
@@ -205,7 +230,7 @@ def check_callable(callables, n_scales):
         )
 
 
-def check_patch_shape(patch_shape, n_scales):
+def check_patch_shape(patch_shape: Sequence[Any], n_scales: int) -> list[Any]:
     r"""
     Function for checking a multi-scale `patch_shape` parameter value.
 
@@ -243,7 +268,11 @@ def check_patch_shape(patch_shape, n_scales):
         )
 
 
-def check_max_components(max_components, n_scales, var_name):
+def check_max_components(
+    max_components: float | Sequence[float | None] | None,
+    n_scales: int,
+    var_name: str,
+) -> list[float | None]:
     r"""
     Checks the maximum number of components per scale. It must be ``None`` or
     `int` or `float` or a `list` of those containing ``1`` or ``{n_scales}``
@@ -274,11 +303,11 @@ def check_max_components(max_components, n_scales, var_name):
         "a list of those containing 1 or {} elements"
     ).format(var_name, n_scales)
     if not isinstance(max_components, (list, tuple)):
-        max_components_list = [max_components] * n_scales
+        max_components_list = [cast("float | None", max_components)] * n_scales
     elif len(max_components) == 1:
         max_components_list = [max_components[0]] * n_scales
     elif len(max_components) == n_scales:
-        max_components_list = max_components
+        max_components_list = list(max_components)
     else:
         raise ValueError(str_error)
     for comp in max_components_list:
@@ -289,7 +318,7 @@ def check_max_components(max_components, n_scales, var_name):
     return max_components_list
 
 
-def check_max_iters(max_iters, n_scales):
+def check_max_iters(max_iters: int | Sequence[int], n_scales: int) -> NDArray[Any]:
     r"""
     Function that checks the value of a `max_iters` parameter defined for
     multiple scales. It must be `int` or `list` of `int`.
@@ -312,20 +341,26 @@ def check_max_iters(max_iters, n_scales):
         max_iters can be integer, integer list containing 1 or {n_scales}
         elements or None
     """
-    if type(max_iters) is int:
-        max_iters = [np.round(max_iters / n_scales) for _ in range(n_scales)]
+    if isinstance(max_iters, int):
+        per_scale: Sequence[Any] = [
+            np.round(max_iters / n_scales) for _ in range(n_scales)
+        ]
     elif len(max_iters) == 1 and n_scales > 1:
-        max_iters = [np.round(max_iters[0] / n_scales) for _ in range(n_scales)]
-    elif len(max_iters) != n_scales:
+        per_scale = [np.round(max_iters[0] / n_scales) for _ in range(n_scales)]
+    elif len(max_iters) == n_scales:
+        per_scale = max_iters
+    else:
         raise ValueError(
             "max_iters can be integer, integer list "
             "containing 1 or {} elements or "
             "None".format(n_scales)
         )
-    return np.require(max_iters, dtype=np.int64)
+    return np.require(per_scale, dtype=np.int64)
 
 
-def check_sampling(sampling, n_scales):
+def check_sampling(
+    sampling: int | NDArray[Any] | Sequence[Any] | None, n_scales: int
+) -> list[Any]:
     r"""
     Function that checks the value of a `sampling` parameter defined for
     multiple scales. It must be `int` or `ndarray` or `list` of those.
@@ -357,9 +392,9 @@ def check_sampling(sampling, n_scales):
         ]
     ):
         if len(sampling) == 1:
-            return sampling * n_scales
+            return list(sampling) * n_scales
         elif len(sampling) == n_scales:
-            return sampling
+            return list(sampling)
         else:
             raise ValueError(
                 "A sampling list can only contain 1 element or {} elements".format(
@@ -377,12 +412,14 @@ def check_sampling(sampling, n_scales):
         )
 
 
-def _n_components_per_scale(n_scales, n_components):
+def _n_components_per_scale(
+    n_scales: int, n_components: float | Sequence[float | None] | None
+) -> list[float | None] | None:
     # None, or a list with the number of components of each scale (a None in
     # it leaves that scale alone)
     if n_components is None:
         return None
-    if type(n_components) is int or type(n_components) is float:
+    if isinstance(n_components, (int, float)):
         return [n_components] * n_scales
     if len(n_components) == 1 and n_scales > 1:
         return [n_components[0]] * n_scales
@@ -395,7 +432,7 @@ def _n_components_per_scale(n_scales, n_components):
     )
 
 
-def trimmed_copy(model, **n_components):
+def trimmed_copy(model: M, **n_components: Any) -> M:
     r"""
     Returns a copy of a trained model (an AAM, ATM, CLM, ...) whose lists of
     models per scale are trimmed to a number of components, and leaves the
@@ -445,7 +482,7 @@ def trimmed_copy(model, **n_components):
     return new
 
 
-def check_model(model, cls):
+def check_model(model: object, cls: type | tuple[type, ...]) -> None:
     r"""
     Function that checks whether the provided `class` object is a subclass of
     the provided base `class`.
@@ -466,7 +503,11 @@ def check_model(model, cls):
         raise ValueError("Model must be a {} instance.".format(name_of_callable(cls)))
 
 
-def check_algorithm_cls(algorithm_cls, n_scales, base_algorithm_cls):
+def check_algorithm_cls(
+    algorithm_cls: type | partial[Any] | Sequence[Any],
+    n_scales: int,
+    base_algorithm_cls: type,
+) -> list[Any]:
     r"""
     Function that checks whether the `list` of `class` objects defined per scale
     are subclasses of the provided base `class`.
@@ -489,14 +530,15 @@ def check_algorithm_cls(algorithm_cls, n_scales, base_algorithm_cls):
     """
     if (
         isinstance(algorithm_cls, partial)
+        and isinstance(algorithm_cls.func, type)
         and base_algorithm_cls in algorithm_cls.func.mro()
     ):
         return [algorithm_cls] * n_scales
     elif isinstance(algorithm_cls, type) and base_algorithm_cls in algorithm_cls.mro():
         return [algorithm_cls] * n_scales
-    elif len(algorithm_cls) == 1:
+    elif isinstance(algorithm_cls, (list, tuple)) and len(algorithm_cls) == 1:
         return check_algorithm_cls(algorithm_cls[0], n_scales, base_algorithm_cls)
-    elif len(algorithm_cls) == n_scales:
+    elif isinstance(algorithm_cls, (list, tuple)) and len(algorithm_cls) == n_scales:
         return [check_algorithm_cls(a, 1, base_algorithm_cls)[0] for a in algorithm_cls]
     else:
         raise ValueError(
@@ -508,7 +550,12 @@ def check_algorithm_cls(algorithm_cls, n_scales, base_algorithm_cls):
         )
 
 
-def check_graph(graph, graph_types, param_name, n_scales):
+def check_graph(
+    graph: Graph | Sequence[Graph | None] | None,
+    graph_types: type | list[type],
+    param_name: str,
+    n_scales: int,
+) -> list[Any]:
     r"""
     Checks the provided graph per pyramidal level. The graph must be a
     subclass of `graph_types` or a `list` of those.

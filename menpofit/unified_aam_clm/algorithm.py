@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any, cast, TYPE_CHECKING
+
 import numpy as np
 
 from menpofit.base import build_grid
@@ -6,7 +10,19 @@ from menpofit.modelinstance import OrthoPDM
 
 from .result import UnifiedAAMCLMAlgorithmResult
 
-multivariate_normal = None  # expensive, from scipy.stats
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from menpo.image.base import Image
+    from menpo.image.masked import MaskedImage
+    from menpofit.modelinstance import OrthoPDM
+    from menpofit.transform import OrthoMDTransform
+    from menpo.shape.pointcloud import PointCloud
+    from menpofit.aam.algorithm.lk import LucasKanadeStandardInterface
+    from menpofit.clm.expert.ensemble import CorrelationFilterExpertEnsemble
+    from menpofit.unified_aam_clm.result import UnifiedAAMCLMAlgorithmResult
+    from numpy.typing import NDArray
+
+multivariate_normal: Any = None  # expensive, from scipy.stats
 
 
 # Abstract Interface for AAM Algorithms ---------------------------------------
@@ -33,32 +49,33 @@ class UnifiedAlgorithm(object):
 
     def __init__(
         self,
-        aam_interface,
-        expert_ensemble,
-        patch_shape,
-        response_covariance,
-        eps=10**-5,
-        **kwargs,
-    ):
+        aam_interface: LucasKanadeStandardInterface,
+        expert_ensemble: CorrelationFilterExpertEnsemble,
+        patch_shape: Sequence[Any],
+        response_covariance: float,
+        eps: float = 10**-5,
+        **kwargs: Any,
+    ) -> None:
 
         # AAM part ------------------------------------------------------------
         self.interface = aam_interface
         self.appearance_model = self.interface.appearance_model
-        self.template = self.appearance_model.mean()
-        self.transform = self.interface.transform
+        self.template = cast("MaskedImage", self.appearance_model.mean())
+        # the unified model always drives an OrthoMDTransform
+        self.transform = cast("OrthoMDTransform", self.interface.transform)
         check_model(self.transform.pdm, OrthoPDM)
 
         # CLM part ------------------------------------------------------------
         self.expert_ensemble = expert_ensemble
         self.patch_shape = patch_shape
         self.response_covariance = response_covariance
-        self.pdm = self.transform.pdm
+        self.pdm: OrthoPDM = self.transform.pdm
 
         # Unified part --------------------------------------------------------
         self.eps = eps
         self._precompute()
 
-    def _precompute(self, **kwargs):
+    def _precompute(self, **kwargs: Any) -> None:
         # Mask Appearance Model
         self._U = self.appearance_model.components.T
         self._pinv_U = np.linalg.pinv(self._U[self.interface.i_mask, :]).T
@@ -69,19 +86,20 @@ class UnifiedAlgorithm(object):
 
     def run(
         self,
-        image,
-        initial_shape,
-        max_iters=20,
-        gt_shape=None,
-        return_costs=False,
-        **kwargs,
-    ):
-        pass
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: float = 20,
+        return_costs: bool = False,
+        prior: bool = False,
+        a: float = 0.5,
+    ) -> UnifiedAAMCLMAlgorithmResult:
+        raise NotImplementedError
 
-    def _update_warp(self, dp):
+    def _update_warp(self, dp: NDArray[Any]) -> None:
         self.transform._from_vector_inplace(self.transform.as_vector() + dp)
 
-    def _precompute_clm(self):
+    def _precompute_clm(self) -> None:
         global multivariate_normal
         if multivariate_normal is None:
             from scipy.stats import multivariate_normal  # expensive
@@ -104,7 +122,7 @@ class UnifiedAlgorithm(object):
         # compute CLM hessian
         self._h_clm = self._j_clm.T.dot(j_clm)
 
-    def _compute_clm_error(self, image):
+    def _compute_clm_error(self, image: Image) -> NDArray[Any]:
         target = self.transform.target
         # get all (x, y) pairs being considered
         yxs = target.points[:, None, None, ...] + self._sampling_grid
@@ -134,7 +152,7 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
     Project-Out Inverse Compositional + Regularized Landmark Mean Shift
     """
 
-    def _precompute(self):
+    def _precompute(self, **kwargs: Any) -> None:
         super(ProjectOutRegularisedLandmarkMeanShift, self)._precompute()
         # AAM part ------------------------------------------------------------
 
@@ -176,14 +194,14 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
 
     def run(
         self,
-        image,
-        initial_shape,
-        gt_shape=None,
-        max_iters=20,
-        return_costs=False,
-        prior=False,
-        a=0.5,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: float = 20,
+        return_costs: bool = False,
+        prior: bool = False,
+        a: float = 0.5,
+    ) -> UnifiedAAMCLMAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -228,7 +246,7 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         """
 
         # define cost closure
-        def cost_closure(x, y, a):
+        def cost_closure(x: NDArray[Any], y: NDArray[Any], a: float) -> float:
             return a * x.T.dot(x) + y.T.dot(y)
 
         # initialize transform
@@ -253,7 +271,7 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         e_clm = self._compute_clm_error(image)
 
         # update costs
-        costs = None
+        costs: list[float] | None = None
         if return_costs:
             costs = [cost_closure(e_aam, e_clm, a)]
 
@@ -288,7 +306,7 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
             e_clm = self._compute_clm_error(image)
 
             # update costs
-            if return_costs:
+            if costs is not None:
                 costs.append(cost_closure(e_aam, e_clm, a))
 
             # test convergence
@@ -314,7 +332,7 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
     Alternating Inverse Compositional + Regularized Landmark Mean Shift
     """
 
-    def _precompute(self):
+    def _precompute(self, **kwargs: Any) -> None:
         super(AlternatingRegularisedLandmarkMeanShift, self)._precompute()
         # AAM part ------------------------------------------------------------
 
@@ -337,14 +355,14 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
 
     def run(
         self,
-        image,
-        initial_shape,
-        gt_shape=None,
-        max_iters=20,
-        return_costs=False,
-        prior=False,
-        a=0.5,
-    ):
+        image: Image,
+        initial_shape: PointCloud,
+        gt_shape: PointCloud | None = None,
+        max_iters: float = 20,
+        return_costs: bool = False,
+        prior: bool = False,
+        a: float = 0.5,
+    ) -> UnifiedAAMCLMAlgorithmResult:
         r"""
         Execute the optimization algorithm.
 
@@ -389,7 +407,7 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         """
 
         # define cost closure
-        def cost_closure(x, y, a):
+        def cost_closure(x: NDArray[Any], y: NDArray[Any], a: float) -> float:
             return a * x.T.dot(x) + y.T.dot(y)
 
         # initialize transform
@@ -421,7 +439,7 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         e_clm = self._compute_clm_error(image)
 
         # update costs
-        costs = None
+        costs: list[float] | None = None
         if return_costs:
             costs = [cost_closure(e_aam, e_clm, a)]
 
@@ -473,7 +491,7 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
             e_clm = self._compute_clm_error(image)
 
             # update costs
-            if return_costs:
+            if costs is not None:
                 costs.append(cost_closure(e_aam, e_clm, a))
 
             # test convergence
