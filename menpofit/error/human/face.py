@@ -84,7 +84,7 @@ def mean_pupil_68_error(shape, gt_shape):
         raise ValueError("Ground truth shape must have 68 points")
 
     def pupil_dist(_, s):
-        _, mapping = face_ibug_68_to_face_ibug_68(s, include_mapping=True)
+        _, mapping = face_ibug_68_to_face_ibug_68(s, return_mapping=True)
         return euclidean_error(
             np.mean(s[mapping["left_eye"]], axis=0),
             np.mean(s[mapping["right_eye"]], axis=0),
@@ -139,7 +139,7 @@ def mean_pupil_49_error(shape, gt_shape):
         raise ValueError("Ground truth shape must have 68 or 66 or 51 or 49 points")
 
     def pupil_dist(_, s):
-        _, mapping = face_ibug_49_to_face_ibug_49(s, include_mapping=True)
+        _, mapping = face_ibug_49_to_face_ibug_49(s, return_mapping=True)
         return euclidean_error(
             np.mean(s[mapping["left_eye"]], axis=0),
             np.mean(s[mapping["right_eye"]], axis=0),
