@@ -3,6 +3,7 @@ import pytest
 from menpo.shape import PointCloud
 from numpy.testing import assert_allclose
 
+from menpofit.test.models_smoke_test import training  # noqa: F401  (a fixture)
 from menpofit.clm.expert.ensemble import CorrelationFilterExpertEnsemble
 from menpofit.modelinstance import OrthoPDM
 from menpofit.sdm import SupervisedDescentFitter
@@ -32,3 +33,44 @@ def test_model_driven_transform_source_defaults_to_the_mean_of_the_model():
 def test_supervised_descent_fitter_without_an_algorithm_says_so():
     with pytest.raises(ValueError, match="sd_algorithm_cls"):
         SupervisedDescentFitter([], sd_algorithm_cls=None)
+
+
+def test_ecc_normalises_the_images_to_zero_mean_and_unit_norm():
+    # this used to call Image.normalize_norm_inplace, which menpo no longer has
+    from menpo.image import Image
+
+    from menpofit.lk import ECC
+
+    image = Image(np.random.RandomState(0).rand(2, 6, 6))
+    pixels = image.pixels.copy()
+    normalised = ECC()._normalise_images(image)
+    assert_allclose(normalised.pixels.mean(), 0, atol=1e-12)
+    assert_allclose(np.linalg.norm(normalised.pixels), 1)
+    assert_allclose(image.pixels, pixels)  # the image it was given is not changed
+
+
+def test_masked_atm_instance_uses_the_patch_shape_of_its_scale(training):
+    # this used to give build_patch_reference_frame the list of the patch shapes of all the scales
+    from menpofit import atm
+    from menpofit.test.models_smoke_test import PATCH, build_atm
+
+    model = build_atm(atm.MaskedATM, PATCH)(training).atm
+    for scale_index in range(model.n_scales):
+        assert model.instance(scale_index=scale_index).n_dims == 2
+        assert model.random_instance(scale_index=scale_index).n_dims == 2
+
+
+@pytest.mark.parametrize("step", [3, np.int64(3)])
+def test_an_int_sampling_is_a_sub_sampling_step(step):
+    # a plain int used to select the single pixel with that index (and check_sampling refused it)
+    from types import SimpleNamespace
+
+    from menpofit.aam.algorithm.lk import LucasKanadeBaseInterface
+    from menpofit.checks import check_sampling
+
+    assert check_sampling(step, 2) == [step, step]
+    interface = object.__new__(LucasKanadeBaseInterface)
+    interface.template = SimpleNamespace(n_true_pixels=lambda: 10, n_channels=1)
+    interface.transform = SimpleNamespace(n_parameters=2)
+    interface._build_sampling_mask(step)
+    assert list(interface.i_mask) == [0, 3, 6, 9]
