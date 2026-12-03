@@ -25,8 +25,12 @@ def test_model_driven_transform_source_defaults_to_the_mean_of_the_model():
         PointCloud(rs.randn(10, 2) + 2 * np.arange(10)[:, None]) for _ in range(12)
     ]
     model = OrthoPDM(shapes)
-    transform = OrthoMDTransform(model, DifferentiableAlignmentSimilarity)
-    assert_allclose(transform.transform.source.points, model.model.mean().points)
+    # a similarity has no d_dl: it is not an AlignmentWarp, but construction does not need one
+    transform = OrthoMDTransform(model, DifferentiableAlignmentSimilarity)  # ty: ignore[invalid-argument-type]
+    aligner, mean = transform.transform, model.model.mean()
+    assert isinstance(aligner, DifferentiableAlignmentSimilarity)
+    assert isinstance(mean, PointCloud)
+    assert_allclose(aligner.source.points, mean.points)
 
 
 def test_supervised_descent_fitter_without_an_algorithm_says_so():
@@ -78,6 +82,6 @@ def test_an_int_sampling_is_a_sub_sampling_step(step):
     assert check_sampling(step, 2) == [step, step]
     interface = object.__new__(LucasKanadeBaseInterface)
     interface.template = MaskedImage.init_blank((2, 5), n_channels=1)  # 10 pixels
-    interface.transform = SimpleNamespace(n_parameters=2)
+    interface.transform = SimpleNamespace(n_parameters=2)  # ty: ignore[invalid-assignment]  # all the mask needs
     interface._build_sampling_mask(step)
     assert list(interface.i_mask) == [0, 3, 6, 9]

@@ -35,6 +35,7 @@ def test_train_and_increment_equal_the_normal_equations(bias):
     incremented.train(X[:100], Y[:100])
     for start in range(100, 500, 70):  # the last batch is smaller
         incremented.increment(X[start : start + 70], Y[start : start + 70])
+    assert full.W is not None and incremented.W is not None
     np.testing.assert_allclose(full.W, expected, atol=1e-10)
     np.testing.assert_allclose(incremented.W, expected, atol=1e-10)
     np.testing.assert_allclose(incremented.predict(X), full.predict(X), atol=1e-9)
@@ -45,6 +46,7 @@ def test_float32_features_give_a_float32_model():
     X32 = X.astype(np.float32)
     regression = IRLRegression(alpha=3.0)
     regression.train(X32, Y)
+    assert regression.W is not None
     assert regression.W.dtype == np.float32
     expected = normal_equations(X32.astype(np.float64), Y, 3.0, True)
     np.testing.assert_allclose(regression.W, expected, atol=1e-4)

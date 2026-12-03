@@ -568,7 +568,7 @@ def view_image_multiple_landmarks(
                         [subplots_titles[g] for g in groups],
                         title=legend_title,
                         prop=prop,
-                        loc=legend_location,  # type: ignore[arg-type]  # a number or a name that matplotlib knows
+                        loc=legend_location,  # type: ignore[arg-type]  # a number or a name that matplotlib knows  # ty: ignore[invalid-argument-type]
                         bbox_to_anchor=legend_bbox_to_anchor,
                         borderaxespad=legend_border_axes_pad,
                         ncol=legend_n_columns,
@@ -659,7 +659,7 @@ def view_image_multiple_landmarks(
                         [subplots_titles[g] for g in groups],
                         title=legend_title,
                         prop=prop,
-                        loc=legend_location,  # type: ignore[arg-type]  # a number or a name that matplotlib knows
+                        loc=legend_location,  # type: ignore[arg-type]  # a number or a name that matplotlib knows  # ty: ignore[invalid-argument-type]
                         bbox_to_anchor=legend_bbox_to_anchor,
                         borderaxespad=legend_border_axes_pad,
                         ncol=legend_n_columns,

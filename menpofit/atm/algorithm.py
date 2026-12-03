@@ -53,7 +53,7 @@ class ATMLucasKanadeStandardInterface(LucasKanadeBaseInterface):
             transform, template, sampling=sampling
         )
 
-    def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters
+    def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters  # ty: ignore[incompatible-method-override]
         self,
         image: Image,
         shapes: Sequence[Any],
@@ -171,7 +171,7 @@ class ATMLucasKanadePatchInterface(LucasKanadePatchBaseInterface):
     `menpofit.atm.PatchATM`.
     """
 
-    def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters
+    def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters  # ty: ignore[incompatible-method-override]
         self,
         image: Image,
         shapes: Sequence[Any],

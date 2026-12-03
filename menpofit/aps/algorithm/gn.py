@@ -411,7 +411,7 @@ class GaussNewton(object):
             assert isinstance(self.Q_a, bsr_matrix)
             x, y = np.meshgrid(self.interface.i_mask, self.interface.i_mask)
             tmp = self.Q_a.tolil()[x, y]
-            self.Q_a = tmp.tobsr()  # type: ignore[attr-defined]  # fancy indexing of a lil matrix is sparse
+            self.Q_a = tmp.tobsr()  # type: ignore[attr-defined]  # fancy indexing of a lil matrix is sparse  # ty: ignore[missing-attribute]
 
         # grab appearance model mean
         self.a_bar = self.appearance_model.mean()

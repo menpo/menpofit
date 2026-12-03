@@ -12,6 +12,7 @@ features = landmarks x patch pixels x channels, so the default 17 x 17 patches o
 """
 
 from functools import partial
+from typing import Any
 
 import numpy as np
 import pytest
@@ -20,9 +21,9 @@ import menpo.io as mio
 from menpofit import aam, atm, clm, sdm
 
 GROUP = "PTS"
-COMMON = dict(group=GROUP, scales=(1.0,), diagonal=50, verbose=False)
-PATCH = dict(patch_shape=(5, 5))
-LK = dict(n_shape=3)
+COMMON: dict[str, Any] = dict(group=GROUP, scales=(1.0,), diagonal=50, verbose=False)
+PATCH: dict[str, Any] = dict(patch_shape=(5, 5))
+LK: dict[str, Any] = dict(n_shape=3)
 
 
 @pytest.fixture(scope="module")
@@ -80,7 +81,7 @@ RIDGE = 1e-2
 
 def build_sdm(cls=None, algorithm=None, **extra):
     def build(images):
-        kwargs = dict(n_iterations=2, **COMMON)
+        kwargs: dict[str, Any] = dict(n_iterations=2, **COMMON)
         if algorithm is not None:
             return sdm.SupervisedDescentFitter(
                 images,
@@ -89,6 +90,7 @@ def build_sdm(cls=None, algorithm=None, **extra):
                 n_perturbations=4,
                 **kwargs,
             )
+        assert cls is not None  # a fitter class or an algorithm is given
         return cls(images, **kwargs, **extra)
 
     return build

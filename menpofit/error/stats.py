@@ -168,11 +168,11 @@ def compute_statistical_measures(
         auc_l: list[float] = []
         fail_l: list[float] = []
         for e in cast("Sequence[Sequence[float]]", errors):
-            mean_l.append(np.mean(e))
-            std_l.append(np.std(e))
-            median_l.append(np.median(e))
+            mean_l.append(float(np.mean(e)))
+            std_l.append(float(np.std(e)))
+            median_l.append(float(np.median(e)))
             mad_l.append(mad(e))
-            max_l.append(np.max(e))
+            max_l.append(float(np.max(e)))
             auc_v, fail_v = area_under_curve_and_failure_rate(
                 e, step_error=step_error, max_error=max_error, min_error=min_error
             )
@@ -184,11 +184,11 @@ def compute_statistical_measures(
         flat_errors, step_error=step_error, max_error=max_error, min_error=min_error
     )
     return (
-        np.mean(errors),
-        np.std(errors),
-        np.median(errors),
+        float(np.mean(errors)),
+        float(np.std(errors)),
+        float(np.median(errors)),
         mad(flat_errors),
-        np.max(errors),
+        float(np.max(errors)),
         auc_val,
         fail_val,
     )

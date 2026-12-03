@@ -393,7 +393,7 @@ class DlibERT(MultiScaleNonParametricFitter):
                         c_key = "__ert_current_bbox_{}".format(k)
                         images[jj].landmarks[c_key] = scale_transforms[jj].apply(bbox)
 
-    def fit_from_shape(  # type: ignore[override]  # dlib cannot start from a shape: no max_iters / return_costs
+    def fit_from_shape(  # type: ignore[override]  # dlib cannot start from a shape: no max_iters / return_costs  # ty: ignore[incompatible-method-override]
         self,
         image: Image,
         initial_shape: PointCloud,
@@ -429,7 +429,7 @@ class DlibERT(MultiScaleNonParametricFitter):
         tightest_bb = initial_shape.bounding_box()
         return self.fit_from_bb(image, tightest_bb, gt_shape=gt_shape)
 
-    def fit_from_bb(  # type: ignore[override]  # dlib cannot take max_iters / return_costs
+    def fit_from_bb(  # type: ignore[override]  # dlib cannot take max_iters / return_costs  # ty: ignore[incompatible-method-override]
         self,
         image: Image,
         bounding_box: PointDirectedGraph,

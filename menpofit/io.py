@@ -87,8 +87,7 @@ def image_greyscale_crop_preprocess(
     cropped, crop_transform = new_image.crop_to_pointcloud_proportion(
         pointcloud, crop_proportion, return_transform=True
     )
-    # menpo types the transform of a crop as a plain Transform: it is a Translation
-    return cropped, cast("Homogeneous", crop_transform)
+    return cropped, crop_transform
 
 
 class _Fitter(Protocol):
@@ -278,7 +277,8 @@ class PickleWrappedFitter(object):
             # update result attributes
             result._image = image
             result._final_shape = trans.apply(result.final_shape)
-            result._initial_shape = trans.apply(result.initial_shape)
+            if result.initial_shape is not None:
+                result._initial_shape = trans.apply(result.initial_shape)
             if result.is_iterative:
                 result._shapes = [trans.apply(s) for s in result.shapes]
         return result
@@ -328,7 +328,8 @@ class PickleWrappedFitter(object):
             # update result attributes
             result._image = image
             result._final_shape = trans.apply(result.final_shape)
-            result._initial_shape = trans.apply(result.initial_shape)
+            if result.initial_shape is not None:
+                result._initial_shape = trans.apply(result.initial_shape)
             if result.is_iterative:
                 result._shapes = [trans.apply(s) for s in result.shapes]
         return result

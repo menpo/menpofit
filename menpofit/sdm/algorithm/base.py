@@ -497,9 +497,9 @@ def print_non_parametric_info(
         s2 = template_shape.from_vector(edx)
         gt_s = gt_shapes[np.floor_divide(j, n_perturbations)]
         errors.append(compute_error_f(s1, s2, gt_s))
-    mean = np.mean(errors)
-    std = np.std(errors)
-    median = np.median(errors)
+    mean = float(np.mean(errors))
+    std = float(np.std(errors))
+    median = float(np.median(errors))
     print_dynamic(
         "{}(Iteration {}) - Training error -> "
         "mean: {:.4f}, std: {:.4f}, median: {:.4f}.\n".format(
@@ -552,9 +552,9 @@ def print_parametric_info(
 
         gt_s = gt_shapes[np.floor_divide(j, n_perturbations)]
         errors.append(compute_error_f(s1, s2, gt_s))
-    mean = np.mean(errors)
-    std = np.std(errors)
-    median = np.median(errors)
+    mean = float(np.mean(errors))
+    std = float(np.std(errors))
+    median = float(np.median(errors))
     print_dynamic(
         "{}(Iteration {}) - Training error -> "
         "mean: {:.4f}, std: {:.4f}, median: {:.4f}.\n".format(
