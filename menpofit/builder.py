@@ -292,7 +292,7 @@ def warp_images(
         The set of images to warp.
     shapes : `list` of `menpo.shape.PointCloud`
         The set of shapes that correspond to the images.
-    reference_frame : `menpo.image.BooleanImage`
+    reference_frame : `menpo.image.Image` of `bool`
         The reference frame to warp to.
     transform : `menpo.transform.Transform`
         Transform **from the reference frame back to the image**.
@@ -467,7 +467,7 @@ def densify_shapes(
     ----------
     shapes : `list` of `menpo.shape.PointCloud`
         The input shapes.
-    reference_frame : `menpo.image.BooleanImage`
+    reference_frame : `menpo.image.Image` of `bool`
         The reference frame, the mask of which will be used.
     transform : `menpo.transform.Transform`
         The transform to use for mapping the dense points.

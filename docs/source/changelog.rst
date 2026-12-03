@@ -100,8 +100,13 @@ given to an AAM interface directly, selected the single pixel with that index in
 The package ships ``py.typed`` (`#144`_): mypy and other type checkers use its annotations in the code that
 uses it.
 
+``holistic_sampling_from_scale`` and ``holistic_sampling_from_step`` give their mask as a menpo ``Image`` of
+``bool`` pixels and read masks through ``.pixels[0]`` (`#145`_): menpo is making ``BooleanImage`` a deprecated name
+for such an image (menpo/menpo#923). This works with menpo 0.13 before and after that change.
+
 Github Pull Requests
 ....................
+- `#145`_ Masks are menpo Images, not BooleanImages (@patricksnape)
 - `#144`_ Ship ``py.typed``, so that type checkers use the annotations (@patricksnape)
 - `#142`_ Annotate every function and check the types in CI (@patricksnape)
 - `#143`_ Fix nine bugs found while typing (@patricksnape)
@@ -116,4 +121,5 @@ Github Pull Requests
 .. _#138: https://github.com/menpo/menpofit/pull/138
 .. _#143: https://github.com/menpo/menpofit/pull/143
 .. _#144: https://github.com/menpo/menpofit/pull/144
+.. _#145: https://github.com/menpo/menpofit/pull/145
 .. _#142: https://github.com/menpo/menpofit/pull/142

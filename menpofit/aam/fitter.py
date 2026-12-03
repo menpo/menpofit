@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from menpo.base import name_of_callable
 from menpo.transform import AlignmentUniformScale
-from menpo.image import BooleanImage, MaskedImage
+from menpo.image import Image, MaskedImage
 
 from menpofit.fitter import MultiScaleParametricFitter, noisy_shape_from_bounding_box
 from menpofit.sdm import SupervisedDescentFitter
@@ -507,7 +507,7 @@ class SupervisedDescentAAMFitter(SupervisedDescentFitter):
 
 def holistic_sampling_from_scale(
     aam: AAM, scale: float = 0.35
-) -> tuple[NDArray[Any], BooleanImage]:
+) -> tuple[NDArray[Any], Image[np.bool_]]:
     r"""
     Function that generates a sampling reference mask given a scale value.
 
@@ -523,8 +523,8 @@ def holistic_sampling_from_scale(
     true_positions : `ndarray` of `bool`
         The array that has ``True`` for the points of the reference shape that
         belong to the new mask.
-    boolean_image : `menpo.image.BooleanImage`
-        The boolean image of the mask.
+    mask : `menpo.image.Image` of `bool`
+        The mask: an image of one channel of bool pixels.
     """
     reference = aam.appearance_models[0].mean()
     assert isinstance(reference, MaskedImage)  # holistic appearance model
@@ -541,14 +541,14 @@ def holistic_sampling_from_scale(
     modified_mask[:] = False
     modified_mask[:, new_indices[:, 0], new_indices[:, 1]] = True
 
-    true_positions = np.nonzero(modified_mask[:, reference.mask.mask].ravel())[0]
+    true_positions = np.nonzero(modified_mask[:, reference.mask.pixels[0]].ravel())[0]
 
-    return true_positions, BooleanImage(modified_mask[0])
+    return true_positions, Image(modified_mask[0])
 
 
 def holistic_sampling_from_step(
     aam: AAM, step: int = 8
-) -> tuple[NDArray[Any], BooleanImage]:
+) -> tuple[NDArray[Any], Image[np.bool_]]:
     r"""
     Function that generates a sampling reference mask given a sampling step.
 
@@ -564,8 +564,8 @@ def holistic_sampling_from_step(
     true_positions : `ndarray` of `bool`
         The array that has ``True`` for the points of the reference shape that
         belong to the new mask.
-    boolean_image : `menpo.image.BooleanImage`
-        The boolean image of the mask.
+    mask : `menpo.image.Image` of `bool`
+        The mask: an image of one channel of bool pixels.
     """
     reference = aam.appearance_models[0].mean()
     assert isinstance(reference, MaskedImage)  # holistic appearance model
@@ -577,7 +577,7 @@ def holistic_sampling_from_step(
 
     modified_mask = reference.mask.copy()
     new_indices = modified_mask.true_indices()[sampling, :]
-    modified_mask.mask[:] = False
-    modified_mask.mask[new_indices[:, 0], new_indices[:, 1]] = True
+    modified_mask.pixels[0, :] = False
+    modified_mask.pixels[0, new_indices[:, 0], new_indices[:, 1]] = True
 
     return true_positions, modified_mask
