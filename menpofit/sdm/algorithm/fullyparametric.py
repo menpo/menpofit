@@ -133,7 +133,7 @@ class FullyParametricSDAlgorithm(BaseSupervisedDescentAlgorithm):
 
     def _print_regression_info(
         self,
-        _: PointCloud,
+        template_shape: PointCloud,  # not used here
         gt_shapes: list[PointCloud],
         n_perturbations: int,
         delta_x: NDArray[Any],
