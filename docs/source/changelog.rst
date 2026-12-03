@@ -8,8 +8,8 @@ For releases before 0.9.0 see the `GitHub releases <https://github.com/menpo/men
 0.9.0 (unreleased)
 ------------------
 
-**Breaking changes.** menpofit 0.9 needs **menpo >= 0.13**, whose PCA models never
-write to their own arrays, and its fitters follow.
+**Breaking changes.** menpofit 0.9 needs **Python >= 3.11**, as menpo 0.13 does, and
+**menpo >= 0.13**, whose PCA models never write to their own arrays, and its fitters follow.
 
 A fitter works on its own trimmed copy of the model (`#135`_). ``n_shape`` and
 ``n_appearance`` of every fitter (``LucasKanadeAAMFitter``, ``SupervisedDescentAAMFitter``,
@@ -99,6 +99,8 @@ given to an AAM interface directly, selected the single pixel with that index in
 
 The package ships ``py.typed`` (`#144`_): mypy and other type checkers use its annotations in the code that
 uses it.
+
+CI tests Python 3.11 and 3.15.
 
 ``holistic_sampling_from_scale`` and ``holistic_sampling_from_step`` give their mask as a menpo ``Image`` of
 ``bool`` pixels and read masks through ``.pixels[0]`` (`#145`_): menpo is making ``BooleanImage`` a deprecated name

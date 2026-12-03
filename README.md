@@ -40,7 +40,7 @@ Currently, the techniques that have been implemented include:
 
 Installation
 ------------
-MenpoFit requires Python 3.10 or newer and [Menpo](https://github.com/menpo/menpo) 0.12 or newer:
+MenpoFit requires Python 3.11 or newer and [Menpo](https://github.com/menpo/menpo) 0.13 or newer:
 
 ```
 > pip install menpofit

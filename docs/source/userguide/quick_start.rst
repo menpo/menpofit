@@ -7,7 +7,7 @@ for the project.
 
 Basic Installation
 ------------------
-MenpoFit requires Python 3.10 or newer. It can be installed with pip, which also installs
+MenpoFit requires Python 3.11 or newer. It can be installed with pip, which also installs
 *menpo*:
 
 ::
