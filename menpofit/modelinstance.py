@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
-class _SimilarityModel(VectorizableBackedModel, MeanLinearModel):  # type: ignore[misc]  # the instance and vector models differ on purpose
+class _SimilarityModel(VectorizableBackedModel, MeanLinearModel):  # type: ignore[misc]  # the instance and vector models differ on purpose  # ty: ignore[incompatible-method-override]
     def __init__(self, components: NDArray[Any], mean: PointCloud) -> None:
         MeanLinearModel.__init__(self, components, mean.as_vector())
         VectorizableBackedModel.__init__(self, mean)
@@ -238,8 +238,7 @@ class GlobalSimilarityModel(Targetable, Vectorizable):
 
         :type: `menpo.shape.PointCloud`
         """
-        # None until the first set_target(), which Targetable does not allow for
-        return cast("PointCloud", self._target)
+        return self._target
 
     def set_target(self, new_target: PointCloud) -> None:
         r"""

@@ -1333,7 +1333,7 @@ class PatchAAM(AAM):
             verbose=verbose,
         )
 
-    def _instance(  # type: ignore[override]  # patch AAM instances are (shape, patches) pairs
+    def _instance(  # type: ignore[override]  # patch AAM instances are (shape, patches) pairs  # ty: ignore[incompatible-method-override]
         self,
         scale_index: int,
         shape_instance: PointCloud,
@@ -1448,9 +1448,10 @@ def _aam_str(aam: AAM) -> str:
             )
         )
     # Patch based AAM
-    if hasattr(aam, "patch_shape"):
+    patch_shape = getattr(aam, "patch_shape", None)
+    if patch_shape is not None:
         for k in range(len(scales_info)):
-            scales_info[k] += "\n     - Patch shape: {}".format(aam.patch_shape[k])
+            scales_info[k] += "\n     - Patch shape: {}".format(patch_shape[k])
     scales_info_text = "\n".join(scales_info)
 
     if aam.transform is not None:

@@ -4,6 +4,7 @@ The models can be gigabytes, so the copy shares the memory of the models (menpo'
 """
 
 from types import SimpleNamespace
+from typing import Any
 
 import menpo.io as mio
 import numpy as np
@@ -194,7 +195,7 @@ def training():
     return [image.rotate_ccw_about_centre(a).rescale(0.5) for a in (-6, -3, 0, 3, 6, 9)]
 
 
-COMMON = dict(group="PTS", scales=(1.0,), diagonal=50, verbose=False)
+COMMON: dict[str, Any] = dict(group="PTS", scales=(1.0,), diagonal=50, verbose=False)
 
 
 @pytest.fixture(scope="module")

@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
-class DifferentiableAffine(Affine, DP, DX):
+class DifferentiableAffine(Affine, DP, DX):  # ty: ignore[incompatible-method-override]  # menpo's pseudoinverse gives the base transform, not Self
     r"""
     Base class for an affine transformation that can compute its own derivative
     with respect to spatial changes, as well as its parametrisation.
@@ -127,7 +127,7 @@ class DifferentiableAlignmentAffine(AlignmentAffine, DP, DX):
         return affine_d_dx(self)
 
 
-class DifferentiableSimilarity(Similarity, DP, DX):
+class DifferentiableSimilarity(Similarity, DP, DX):  # ty: ignore[incompatible-method-override]  # menpo's pseudoinverse gives the base transform, not Self
     r"""
     Base class for a similarity transformation that can compute its own
     derivative  with respect to spatial changes, as well as its parametrisation.

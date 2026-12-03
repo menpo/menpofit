@@ -649,7 +649,9 @@ class ECC(Residual):
         sd_delta_p : ``(n_params,)`` `ndarray`
             The steepest descent parameter updates.
         """
-        self._normalised_IWxp = self._normalise_images(image).as_vector()
+        self._normalised_IWxp: NDArray[np.float64] = self._normalise_images(
+            image
+        ).as_vector()
         self._normalised_template = self._normalise_images(template).as_vector()
 
         Gt = sdi.T.dot(self._normalised_template)

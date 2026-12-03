@@ -137,9 +137,7 @@ class ForwardAdditive(LucasKanade):
         p_list = [self.transform.as_vector()]
         shapes = [self.transform.target]
 
-        costs = None
-        if return_costs:
-            costs = []
+        costs: list[float] | None = [] if return_costs else None
 
         # initialize iteration counter and epsilon
         k = 0
@@ -172,7 +170,7 @@ class ForwardAdditive(LucasKanade):
             )
 
             # compute gradient descent parameter updates
-            dp = -np.real(np.linalg.solve(H, sd_dp))
+            dp: NDArray[np.float64] = -np.real(np.linalg.solve(H, sd_dp))
 
             # Update warp weights
             self.transform.from_vector_inplace(self.transform.as_vector() + dp)
@@ -180,7 +178,7 @@ class ForwardAdditive(LucasKanade):
             shapes.append(self.transform.target)
 
             # update costs
-            if return_costs:
+            if costs is not None:
                 costs.append(self.residual.cost_closure())
 
             # test convergence
@@ -291,9 +289,7 @@ class ForwardCompositional(LucasKanade):
         p_list = [self.transform.as_vector()]
         shapes = [self.transform.target]
 
-        costs = None
-        if return_costs:
-            costs = []
+        costs: list[float] | None = [] if return_costs else None
 
         # initialize iteration counter and epsilon
         k = 0
@@ -318,7 +314,7 @@ class ForwardCompositional(LucasKanade):
             )
 
             # compute gradient descent parameter updates
-            dp = -np.real(np.linalg.solve(H, sd_dp))
+            dp: NDArray[np.float64] = -np.real(np.linalg.solve(H, sd_dp))
 
             # Update warp weights
             self.transform.compose_after_from_vector_inplace(dp)
@@ -326,7 +322,7 @@ class ForwardCompositional(LucasKanade):
             shapes.append(self.transform.target)
 
             # update cost
-            if return_costs:
+            if costs is not None:
                 costs.append(self.residual.cost_closure())
 
             # test convergence
@@ -439,9 +435,7 @@ class InverseCompositional(LucasKanade):
         p_list = [self.transform.as_vector()]
         shapes = [self.transform.target]
 
-        costs = None
-        if return_costs:
-            costs = []
+        costs: list[float] | None = [] if return_costs else None
 
         # initialize iteration counter and epsilon
         k = 0
@@ -460,7 +454,7 @@ class InverseCompositional(LucasKanade):
             )
 
             # compute gradient descent parameter updates
-            dp = np.real(np.linalg.solve(self.H, sd_dp))
+            dp: NDArray[np.float64] = np.real(np.linalg.solve(self.H, sd_dp))
 
             # update warp
             inv_dp = self.transform.pseudoinverse_vector(dp)
@@ -469,7 +463,7 @@ class InverseCompositional(LucasKanade):
             shapes.append(self.transform.target)
 
             # update cost
-            if return_costs:
+            if costs is not None:
                 costs.append(self.residual.cost_closure())
 
             # test convergence

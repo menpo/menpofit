@@ -4,14 +4,13 @@ from typing import Any, TYPE_CHECKING
 
 import numpy as np
 from numpy.fft import fft2, ifft2, ifftshift
-from scipy.sparse import spdiags, eye as speye
+from scipy.sparse import dia_matrix, eye as speye
 from scipy.sparse.linalg import spsolve
 
 from menpofit.math.fft_utils import pad, crop
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
-    from scipy.sparse import dia_matrix
     from menpofit.math.fft_utils import PadMode
 
 
@@ -300,15 +299,17 @@ def mccf(
         fft_ext_x = fft2(ext_x)
 
         # store extended image fft as sparse diagonal matrix
-        diag_fft_x = spdiags(
-            fft_ext_x.reshape((k, -1)), -np.arange(0, k) * ext_d, ext_d * k, ext_d
+        diag_fft_x = dia_matrix(
+            (fft_ext_x.reshape((k, -1)), -np.arange(0, k) * ext_d),
+            shape=(ext_d * k, ext_d),
         ).T
         # vectorize extended desired response fft
         diag_fft_y = fft_ext_y.ravel()
 
         # update auto and cross spectral energy matrices
-        sXX += diag_fft_x.conj().T.dot(diag_fft_x)
-        sXY += diag_fft_x.conj().T.dot(diag_fft_y)
+        sXX = sXX + diag_fft_x.conj().T.dot(diag_fft_x)
+        # a sparse matrix times a vector is an array (older scipy stubs say it may be sparse)
+        sXY = sXY + np.asarray(diag_fft_x.conj().T.dot(diag_fft_y))
 
     # solve ext_d independent k x k linear systems (with regularization)
     # to obtain desired extended multi-channel correlation filter
@@ -430,15 +431,17 @@ def imccf(
         fft_ext_x = fft2(ext_x)
 
         # store extended image fft as sparse diagonal matrix
-        diag_fft_x = spdiags(
-            fft_ext_x.reshape((k, -1)), -np.arange(0, k) * ext_d, ext_d * k, ext_d
+        diag_fft_x = dia_matrix(
+            (fft_ext_x.reshape((k, -1)), -np.arange(0, k) * ext_d),
+            shape=(ext_d * k, ext_d),
         ).T
         # vectorize extended desired response fft
         diag_fft_y = fft_ext_y.ravel()
 
         # update auto and cross spectral energy matrices
-        sXX += diag_fft_x.conj().T.dot(diag_fft_x)
-        sXY += diag_fft_x.conj().T.dot(diag_fft_y)
+        sXX = sXX + diag_fft_x.conj().T.dot(diag_fft_x)
+        # a sparse matrix times a vector is an array (older scipy stubs say it may be sparse)
+        sXY = sXY + np.asarray(diag_fft_x.conj().T.dot(diag_fft_y))
 
     # combine old and new auto and cross spectral energy matrices
     sXY = nu_ab * A + nu_x * sXY

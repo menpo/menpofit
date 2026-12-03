@@ -49,7 +49,7 @@ def test_a_fitter_is_downloaded_checked_and_kept(published, capsys):
     fitter = io.load_fitter(name)
     box = bounding_box((0, 0), (1, 1))
     # the fit arguments of the wrapper, and a fitter that was trained already
-    assert fitter.fit_from_bb(None, box)[1] == {"max_iters": 3}
+    assert fitter.fit_from_bb(None, box)[1] == {"max_iters": 3}  # ty: ignore[invalid-argument-type, not-subscriptable]  # a stand-in fitter
     assert (cache / io.filename_for_fitter(name)).exists()
     assert not list(cache.glob("*.part"))
     assert "non-commercial" in capsys.readouterr().out

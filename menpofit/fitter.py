@@ -93,7 +93,7 @@ def noisy_alignment_similarity_transform(
     noisy_alignment_similarity_transform : `menpo.transform.Similarity`
         The noisy Similarity Transform between source and target.
     """
-    if isinstance(noise_percentage, float):
+    if isinstance(noise_percentage, (int, float)):  # an int is a float to type checkers
         noise_percentage = [noise_percentage] * 3
     elif len(noise_percentage) == 1:
         noise_percentage = list(noise_percentage) * 3

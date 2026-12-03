@@ -673,9 +673,12 @@ class Result(object):
         if self.gt_shape is not None:
             if self.initial_shape is not None:
                 out += "\nInitial error: {:.4f}".format(self.initial_error())
-                if hasattr(self, "reconstructed_initial_error"):
+                reconstructed_initial_error = getattr(
+                    self, "reconstructed_initial_error", None
+                )
+                if reconstructed_initial_error is not None:
                     out += "\nReconstructed initial error: {:.4f}".format(
-                        self.reconstructed_initial_error()
+                        reconstructed_initial_error()
                     )
             out += "\nFinal error: {:.4f}".format(self.final_error())
         return out

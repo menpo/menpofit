@@ -108,6 +108,9 @@ takes ``points``, and ``LucasKanadePatchBaseInterface.steepest_descent_images`` 
 Only calls that pass these by keyword change. The ``ParametricWarp`` and ``AlignmentWarp`` protocols take their
 arguments positionally.
 
+``noisy_alignment_similarity_transform`` takes an ``int`` ``noise_percentage`` (it raised a ``TypeError``), and
+``compute_statistical_measures`` gives Python ``float`` values rather than numpy scalars, as annotated.
+
 CI tests Python 3.11 and 3.15.
 
 ``holistic_sampling_from_scale`` and ``holistic_sampling_from_step`` give their mask as a menpo ``Image`` of

@@ -653,7 +653,7 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
         parts = self.patch_normalisation(parts)
         return Image(parts, copy=False)
 
-    def warped_images(  # type: ignore[override]  # patches are returned as arrays
+    def warped_images(  # type: ignore[override]  # patches are returned as arrays  # ty: ignore[incompatible-method-override]
         self, image: Image, shapes: list[PointCloud]
     ) -> list[NDArray[Any]]:
         r"""
