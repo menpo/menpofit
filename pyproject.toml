@@ -34,7 +34,7 @@ Documentation = "https://menpofit.readthedocs.io/en/stable/"
 override-dependencies = ["menpo>=0.13.0rc1"]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-mock>=3", "ruff", "mypy", "scipy-stubs", "pandas-stubs"]
+dev = ["pytest>=8", "pytest-mock>=3", "ruff", "mypy", "ty", "scipy-stubs", "pandas-stubs"]
 
 [tool.setuptools.packages.find]
 include = ["menpofit*"]
@@ -60,7 +60,7 @@ select = ["E9", "F"]
 ignore = ["F401", "F403", "F405", "F841"]
 
 [tool.mypy]
-python_version = "3.12"
+# no python_version: mypy checks against the Python it runs on, and CI runs it on every version we test
 files = ["menpofit"]
 # look inside functions that have no annotations too
 check_untyped_defs = true
@@ -91,3 +91,11 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["menpofit._version"]
 ignore_errors = true
+
+[tool.ty.src]
+include = ["menpofit"]
+exclude = ["menpofit/_version.py"]
+
+[tool.ty.analysis]
+# optional dependencies, as in mypy's ignore_missing_imports above
+allowed-unresolved-imports = ["dlib", "dlib.**", "pyfftw", "pyfftw.**", "menpo3d.**", "menpowidgets.**", "cyvlfeat.**"]

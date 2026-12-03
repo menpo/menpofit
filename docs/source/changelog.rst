@@ -111,7 +111,7 @@ arguments positionally.
 ``noisy_alignment_similarity_transform`` takes an ``int`` ``noise_percentage`` (it raised a ``TypeError``), and
 ``compute_statistical_measures`` gives Python ``float`` values rather than numpy scalars, as annotated.
 
-CI tests Python 3.11 and 3.15.
+CI tests Python 3.11 and 3.15, and runs ``mypy`` and ``ty`` (a second type checker) on each of them.
 
 ``holistic_sampling_from_scale`` and ``holistic_sampling_from_step`` give their mask as a menpo ``Image`` of
 ``bool`` pixels and read masks through ``.pixels[0]`` (`#145`_): menpo is making ``BooleanImage`` a deprecated name
