@@ -12,9 +12,6 @@ jobs:
       - run: uv sync --group dev
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      # menpo's types are on master until 0.13 is released: check against them (--no-config: the uv override of this project would put the PyPI release back)
-      - run: uv pip install --no-config --reinstall --no-deps "menpo @ git+https://github.com/menpo/menpo@master"
-      - run: uv run --no-sync mypy
 
   test:
     needs: lint
@@ -31,6 +28,13 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --python ${{ matrix.python }} --group dev
       - run: uv run pytest -q
+      # type checking on every version we test (the numpy and scipy stubs differ between them), against menpo's
+      # types, which are on master until 0.13 is released (--no-config: the uv override of this project would put
+      # the PyPI release back)
+      - run: uv pip install --no-config --reinstall --no-deps "menpo @ git+https://github.com/menpo/menpo@master"
+      - run: uv run --no-sync mypy
+      # ty would otherwise take the version from requires-python (3.11) whatever this job runs
+      - run: uv run --no-sync ty check --error-on-warning --python-version ${{ matrix.python }}
 
   sdist:
     runs-on: ubuntu-latest
