@@ -100,6 +100,14 @@ given to an AAM interface directly, selected the single pixel with that index in
 The package ships ``py.typed`` (`#144`_): mypy and other type checkers use its annotations in the code that
 uses it.
 
+Methods that override another take their parameters under the same names, so that they can be called by keyword
+in the same way: ``ModelDrivenTransform.compose_after_from_vector_inplace`` and
+``GlobalMDTransform.compose_after_from_vector_inplace`` take ``vector`` (was ``delta``),
+``LinearOrthoMDTransform.set_target`` takes ``new_target`` (was ``target``) and ``LinearOrthoMDTransform.d_dp``
+takes ``points``, and ``LucasKanadePatchBaseInterface.steepest_descent_images`` takes ``dW_dp`` (was ``dw_dp``).
+Only calls that pass these by keyword change. The ``ParametricWarp`` and ``AlignmentWarp`` protocols take their
+arguments positionally.
+
 CI tests Python 3.11 and 3.15.
 
 ``holistic_sampling_from_scale`` and ``holistic_sampling_from_step`` give their mask as a menpo ``Image`` of

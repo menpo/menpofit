@@ -149,14 +149,14 @@ class ModelDrivenTransform(
         # update the transform
         self.transform.set_target(self.target)
 
-    def compose_after_from_vector_inplace(self, delta: NDArray[Any]) -> None:
+    def compose_after_from_vector_inplace(self, vector: NDArray[Any]) -> None:
         r"""
         Composes two transforms together based on the first order approximation
         proposed in [1].
 
         Parameters
         ----------
-        delta : ``(N,)`` `ndarray`
+        vector : ``(N,)`` `ndarray`
             Vectorized `ModelDrivenTransform` to be applied **before** self.
 
         Returns
@@ -198,7 +198,7 @@ class ModelDrivenTransform(
         H = np.einsum("ijk, ilk -> jl", dW_dp, dW_dp)
         # (n_params, n_params)
         Jp = np.linalg.solve(H, J)
-        self._from_vector_inplace(self.as_vector() + np.dot(Jp, delta))
+        self._from_vector_inplace(self.as_vector() + np.dot(Jp, vector))
 
     @property
     def has_true_inverse(self) -> bool:
@@ -366,14 +366,14 @@ class GlobalMDTransform(ModelDrivenTransform):
         # Assign attributes
         super(GlobalMDTransform, self).__init__(model, transform_cls, source=source)
 
-    def compose_after_from_vector_inplace(self, delta: NDArray[Any]) -> None:
+    def compose_after_from_vector_inplace(self, vector: NDArray[Any]) -> None:
         r"""
         Composes two transforms together based on the first order approximation
         proposed in [1].
 
         Parameters
         ----------
-        delta : ``(N,)`` `ndarray`
+        vector : ``(N,)`` `ndarray`
             Vectorized `ModelDrivenTransform` to be applied **before** self.
 
         Returns
@@ -438,7 +438,7 @@ class GlobalMDTransform(ModelDrivenTransform):
         # (n_params, n_params)
         Jp = np.linalg.solve(H, J)
 
-        self._from_vector_inplace(self.as_vector() + np.dot(Jp, delta))
+        self._from_vector_inplace(self.as_vector() + np.dot(Jp, vector))
 
     def Jp(self) -> NDArray[Any]:
         r"""
@@ -617,7 +617,7 @@ class LinearOrthoMDTransform(OrthoPDM, Transform):
         sparse_target = PointCloud(self.target.points[: self.n_landmarks])
         return self._sparse_instance.from_vector(sparse_target.as_vector())
 
-    def set_target(self, target: PointCloud) -> None:
+    def set_target(self, new_target: PointCloud) -> None:
         r"""
         Update this object so that it attempts to recreate the ``new_target``.
 
@@ -626,16 +626,16 @@ class LinearOrthoMDTransform(OrthoPDM, Transform):
         new_target : `menpo.shape.PointCloud`
             The new target that this object should try and regenerate.
         """
-        if target.n_points == self.n_landmarks:
-            # densify target
-            dense_vector = np.dot(np.dot(target.as_vector(), self.pinv_V), self.W)
-            target = PointCloud(np.reshape(dense_vector, (-1, self.n_dims)))
-        OrthoPDM.set_target(self, target)
+        if new_target.n_points == self.n_landmarks:
+            # densify the target
+            dense_vector = np.dot(np.dot(new_target.as_vector(), self.pinv_V), self.W)
+            new_target = PointCloud(np.reshape(dense_vector, (-1, self.n_dims)))
+        OrthoPDM.set_target(self, new_target)
 
     def _apply(self, x: NDArray[Any], **kwargs: Any) -> NDArray[Any]:
         return self.target.points[self.n_landmarks :]
 
-    def d_dp(self, _: NDArray[Any] | None) -> NDArray[Any]:
+    def d_dp(self, points: NDArray[Any] | None) -> NDArray[Any]:
         r"""
         The derivative with respect to the parametrisation changes evaluated at
         points.
@@ -650,4 +650,4 @@ class LinearOrthoMDTransform(OrthoPDM, Transform):
         d_dp : ``(n_points, n_parameters, n_dims)`` `ndarray`
             The Jacobian with respect to the parametrisation.
         """
-        return OrthoPDM.d_dp(self, _)[self.n_landmarks :, ...]
+        return OrthoPDM.d_dp(self, points)[self.n_landmarks :, ...]

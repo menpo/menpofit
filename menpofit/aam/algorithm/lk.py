@@ -702,7 +702,7 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
         return nabla.reshape((2,) + pixels.shape)
 
     def steepest_descent_images(
-        self, nabla: NDArray[Any], dw_dp: NDArray[Any]
+        self, nabla: NDArray[Any], dW_dp: NDArray[Any]
     ) -> NDArray[Any]:
         r"""
         Computes the steepest descent images, i.e. the product of the gradient
@@ -727,7 +727,7 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
         # nabla: dims x parts x off x ch x (h x w)
         # ds_dp:    dims x parts x                             x params
         # sdi:             parts x off x ch x (h x w) x params
-        a = nabla[..., None] * dw_dp[..., None, None, None, :]
+        a = nabla[..., None] * dW_dp[..., None, None, None, :]
         sdi = np.zeros_like(a[0])
         for d in a:
             sdi += d
