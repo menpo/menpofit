@@ -78,7 +78,7 @@ class ModelInstance(Targetable, Vectorizable, DP):
         The trained model (e.g. `menpo.model.PCAModel`).
     """
 
-    def __init__(self, model: PCAModel) -> None:
+    def __init__(self, model: PCAModel[PointCloud]) -> None:
         self.model = model
         self._target: PointCloud | None = None
         # set all weights to 0 (yielding the mean, first call to
@@ -130,7 +130,7 @@ class ModelInstance(Targetable, Vectorizable, DP):
         -------
         new_target : model instance
         """
-        return cast("PointCloud", self.model.instance(self.weights))
+        return self.model.instance(self.weights)
 
     def _sync_state_from_target(self) -> None:
         # 1. Find the optimum parameters and set them
@@ -297,7 +297,7 @@ class PDM(ModelInstance):
 
     def __init__(
         self,
-        data: Sequence[PointCloud] | PCAModel,
+        data: Sequence[PointCloud] | PCAModel[PointCloud],
         max_n_components: int | float | None = None,
     ) -> None:
         if isinstance(data, PCAModel):
@@ -310,7 +310,7 @@ class PDM(ModelInstance):
             shape_model.trim_components_inplace(max_n_components)
         super(PDM, self).__init__(shape_model)
         # Default target is the mean
-        self._target = cast("PointCloud", self.model.mean())
+        self._target = self.model.mean()
 
     @property
     def n_components(self) -> int:
@@ -352,7 +352,7 @@ class PDM(ModelInstance):
         """
         return self._from_model(self.model.trim_components(n_components))
 
-    def _from_model(self, model: PCAModel) -> PDM:
+    def _from_model(self, model: PCAModel[PointCloud]) -> PDM:
         # A new instance of this class, made from `model`
         return type(self)(model)
 
@@ -363,7 +363,7 @@ class PDM(ModelInstance):
 
         :type: `int`
         """
-        return cast("PointCloud", self.model.template_instance).n_dims
+        return self.model.template_instance.n_dims
 
     def d_dp(self, points: NDArray[Any] | None) -> NDArray[Any]:
         r"""
@@ -478,7 +478,7 @@ class GlobalPDM(PDM):
 
     def __init__(
         self,
-        data: Sequence[PointCloud] | PCAModel,
+        data: Sequence[PointCloud] | PCAModel[PointCloud],
         global_transform_cls: type[Any],
         max_n_components: int | float | None = None,
     ) -> None:
@@ -488,7 +488,7 @@ class GlobalPDM(PDM):
         mean = self.model.mean()
         self.global_transform = global_transform_cls(mean, mean)
 
-    def _from_model(self, model: PCAModel) -> PDM:
+    def _from_model(self, model: PCAModel[PointCloud]) -> PDM:
         return type(self)(model, type(self.global_transform))
 
     @property
@@ -597,7 +597,7 @@ class GlobalPDM(PDM):
             The Jacobian with respect to the parametrisation.
         """
         # d_dp is always evaluated at the mean shape
-        points = cast("PointCloud", self.model.mean()).points
+        points = self.model.mean().points
 
         # compute dX/dp
 
@@ -649,7 +649,7 @@ class OrthoPDM(GlobalPDM):
 
     def __init__(
         self,
-        data: Sequence[PointCloud] | PCAModel,
+        data: Sequence[PointCloud] | PCAModel[PointCloud],
         max_n_components: int | float | None = None,
     ) -> None:
         from menpofit.transform import DifferentiableAlignmentSimilarity
@@ -661,12 +661,12 @@ class OrthoPDM(GlobalPDM):
         # Set target from state (after orthonormalizing)
         self._sync_target_from_state()
 
-    def _from_model(self, model: PCAModel) -> PDM:
+    def _from_model(self, model: PCAModel[PointCloud]) -> PDM:
         return type(self)(model)
 
     def _construct_similarity_model(self) -> None:
         # 1. Construct similarity model from the mean of the model
-        model_mean = cast("PointCloud", self.model.mean())
+        model_mean = self.model.mean()
         self.similarity_model = similarity_2d_instance_model(model_mean)
         # 2. Orthonormalize model and similarity model
         self.model.orthonormalize_against_inplace(self.similarity_model)

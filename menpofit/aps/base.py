@@ -587,10 +587,7 @@ class GenerativeAPS(object):
         if shape_weights is None:
             shape_weights = [0]
         sm = self.shape_models[scale_index].model
-        # the shape model is built from point clouds
-        shape_instance = cast(
-            "PointCloud", sm.instance(shape_weights, normalized_weights=True)
-        )
+        shape_instance = sm.instance(shape_weights, normalized_weights=True)
         if as_graph:
             graph = self._get_deformation_graph(scale_index)
             if isinstance(graph, Tree):
@@ -755,9 +752,7 @@ class GenerativeAPS(object):
         """
         from menpo.visualize import plot_gaussian_ellipses
 
-        mean_shape = cast(
-            "PointCloud", self.shape_models[scale_index].model.mean()
-        ).points
+        mean_shape = self.shape_models[scale_index].model.mean().points
         deformation_graph = self._get_deformation_graph(scale_index)
         precision = self.deformation_models[scale_index].precision
         # the deformation model is built dense

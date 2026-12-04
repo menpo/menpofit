@@ -208,7 +208,7 @@ class UnifiedAAMCLM(object):
         self.patch_normalisation = patch_normalisation
         self.cosine_mask = cosine_mask
         self.shape_models: list[OrthoPDM] = []
-        self.appearance_models: list[PCAModel] = []
+        self.appearance_models: list[PCAModel[MaskedImage]] = []
 
         self._train(images=images, group=group, verbose=verbose)
 
@@ -389,8 +389,7 @@ class UnifiedAAMCLM(object):
         if shape_weights is None:
             shape_weights = [0]
         sm = self.shape_models[scale_index].model
-        # the shape model is built from point clouds
-        return cast("PointCloud", sm.instance(shape_weights, normalized_weights=True))
+        return sm.instance(shape_weights, normalized_weights=True)
 
     def instance(
         self,
@@ -428,12 +427,8 @@ class UnifiedAAMCLM(object):
         sm = self.shape_models[scale_index].model
         am = self.appearance_models[scale_index]
 
-        shape_instance = cast(
-            "PointCloud", sm.instance(shape_weights, normalized_weights=True)
-        )
-        appearance_instance = cast(
-            "MaskedImage", am.instance(appearance_weights, normalized_weights=True)
-        )
+        shape_instance = sm.instance(shape_weights, normalized_weights=True)
+        appearance_instance = am.instance(appearance_weights, normalized_weights=True)
 
         return self._instance(scale_index, shape_instance, appearance_instance)
 
@@ -456,13 +451,9 @@ class UnifiedAAMCLM(object):
 
         # TODO: this bit of logic should to be transferred down to PCAModel
         shape_weights = np.random.randn(sm.n_components)
-        shape_instance = cast(
-            "PointCloud", sm.instance(shape_weights, normalized_weights=True)
-        )
+        shape_instance = sm.instance(shape_weights, normalized_weights=True)
         appearance_weights = np.random.randn(am.n_components)
-        appearance_instance = cast(
-            "MaskedImage", am.instance(appearance_weights, normalized_weights=True)
-        )
+        appearance_instance = am.instance(appearance_weights, normalized_weights=True)
 
         return self._instance(scale_index, shape_instance, appearance_instance)
 
@@ -472,7 +463,7 @@ class UnifiedAAMCLM(object):
         shape_instance: PointCloud,
         appearance_instance: MaskedImage,
     ) -> Image:
-        template = cast("MaskedImage", self.appearance_models[scale_index].mean())
+        template = self.appearance_models[scale_index].mean()
         landmarks = template.landmarks["source"]
 
         reference_frame = build_reference_frame(shape_instance)
@@ -503,7 +494,7 @@ class UnifiedAAMCLM(object):
         """
         interfaces = []
         for am, sm, s in zip(self.appearance_models, self.shape_models, sampling):
-            template = cast("MaskedImage", am.mean())
+            template = am.mean()
             md_transform = OrthoMDTransform(
                 sm, self.transform, source=template.landmarks["source"]
             )
@@ -540,11 +531,11 @@ class UnifiedAAMCLM(object):
             `List` of the appearance reconstructions that correspond to the
             provided parameters.
         """
-        appearance_reconstructions = []
+        appearance_reconstructions: list[Image] = []
         previous = 0
         for scale, n_iters in enumerate(n_iters_per_scale):
             for c in appearance_parameters[previous : previous + n_iters + 1]:
-                instance = cast("Image", self.appearance_models[scale].instance(c))
+                instance = self.appearance_models[scale].instance(c)
                 appearance_reconstructions.append(instance)
             previous = n_iters + 1
         return appearance_reconstructions

@@ -469,9 +469,11 @@ class LucasKanadeStandardInterface(LucasKanadeBaseInterface):
         defines the sampling mask. If ``None``, then no sub-sampling is applied.
     """
 
+    appearance_model: PCAModel[MaskedImage]
+
     def __init__(
         self,
-        appearance_model: PCAModel,
+        appearance_model: PCAModel[MaskedImage],
         transform: ParametricWarp,
         template: MaskedImage,
         sampling: Sampling = None,
@@ -762,9 +764,11 @@ class LucasKanadePatchInterface(LucasKanadePatchBaseInterface):
         A method for normalizing the values of the extracted patches.
     """
 
+    appearance_model: PCAModel[Image]
+
     def __init__(
         self,
-        appearance_model: PCAModel,
+        appearance_model: PCAModel[Image],
         transform: OrthoPDM,
         template: Image,
         sampling: Sampling = None,

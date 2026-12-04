@@ -60,7 +60,7 @@ class UnifiedAlgorithm(object):
         # AAM part ------------------------------------------------------------
         self.interface = aam_interface
         self.appearance_model = self.interface.appearance_model
-        self.template = cast("MaskedImage", self.appearance_model.mean())
+        self.template = self.appearance_model.mean()
         # the unified model always drives an OrthoMDTransform
         self.transform = cast("OrthoMDTransform", self.interface.transform)
         check_model(self.transform.pdm, OrthoPDM)
