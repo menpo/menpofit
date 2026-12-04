@@ -85,7 +85,7 @@ module = ["menpo", "menpo.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
-module = ["dlib", "dlib.*", "pyfftw", "pyfftw.*", "menpo3d.*", "menpowidgets.*", "cyvlfeat.*"]
+module = ["dlib", "dlib.*", "pyfftw", "pyfftw.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -98,4 +98,4 @@ exclude = ["menpofit/_version.py"]
 
 [tool.ty.analysis]
 # optional dependencies, as in mypy's ignore_missing_imports above
-allowed-unresolved-imports = ["dlib", "dlib.**", "pyfftw", "pyfftw.**", "menpo3d.**", "menpowidgets.**", "cyvlfeat.**"]
+allowed-unresolved-imports = ["dlib", "dlib.**", "pyfftw", "pyfftw.**"]
