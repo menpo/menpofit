@@ -495,7 +495,7 @@ class AAM(object):
         shape_weights: NDArray[Any] | list[float] | None = None,
         appearance_weights: NDArray[Any] | list[float] | None = None,
         scale_index: int = -1,
-    ) -> Image:
+    ) -> Image | tuple[PointCloud, Image]:
         r"""
         Generates a novel AAM instance given a set of shape and appearance
         weights. If no weights are provided, then the mean AAM instance is
@@ -516,8 +516,8 @@ class AAM(object):
 
         Returns
         -------
-        image : `menpo.image.Image`
-            The AAM instance.
+        image : `menpo.image.Image` or (`menpo.shape.PointCloud`, `menpo.image.Image`)
+            The AAM instance. A patch-based AAM gives the shape and the patches.
         """
         if shape_weights is None:
             shape_weights = [0]
@@ -531,7 +531,9 @@ class AAM(object):
 
         return self._instance(scale_index, shape_instance, appearance_instance)
 
-    def random_instance(self, scale_index: int = -1) -> Image:
+    def random_instance(
+        self, scale_index: int = -1
+    ) -> Image | tuple[PointCloud, Image]:
         r"""
         Generates a random instance of the AAM.
 
@@ -542,8 +544,8 @@ class AAM(object):
 
         Returns
         -------
-        image : `menpo.image.Image`
-            The AAM instance.
+        image : `menpo.image.Image` or (`menpo.shape.PointCloud`, `menpo.image.Image`)
+            The AAM instance. A patch-based AAM gives the shape and the patches.
         """
         sm = self.shape_models[scale_index].model
         am = self.appearance_models[scale_index]
@@ -561,7 +563,7 @@ class AAM(object):
         scale_index: int,
         shape_instance: PointCloud,
         appearance_instance: Image,
-    ) -> Image:
+    ) -> Image | tuple[PointCloud, Image]:
         assert isinstance(appearance_instance, MaskedImage)
         template = _mean_image(self.appearance_models[scale_index])
         landmarks = template.landmarks["source"]
@@ -1333,7 +1335,7 @@ class PatchAAM(AAM):
             verbose=verbose,
         )
 
-    def _instance(  # type: ignore[override]  # patch AAM instances are (shape, patches) pairs  # ty: ignore[incompatible-method-override]
+    def _instance(
         self,
         scale_index: int,
         shape_instance: PointCloud,
