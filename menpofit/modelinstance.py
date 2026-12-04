@@ -5,38 +5,25 @@ from typing import Any, TYPE_CHECKING, cast
 import numpy as np
 
 from menpo.base import Targetable, Vectorizable
-from menpo.model import MeanLinearModel, PCAModel
+from menpo.model import MeanLinearVectorModel, PCAModel
 from menpo.model.vectorizable import VectorizableBackedModel
-from menpo.shape import mean_pointcloud
+from menpo.shape import PointCloud, mean_pointcloud
 
 from menpofit.builder import align_shapes
 from menpofit.differentiable import DP
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from menpo.shape.pointcloud import PointCloud
     from numpy.typing import NDArray
 
 
-class _SimilarityModel(VectorizableBackedModel, MeanLinearModel):  # type: ignore[misc]  # the instance and vector models differ on purpose  # ty: ignore[incompatible-method-override]
+class _SimilarityModel(
+    VectorizableBackedModel[PointCloud], MeanLinearVectorModel[PointCloud]
+):
+    # a linear model of shapes: what takes or gives an instance takes or gives a shape
     def __init__(self, components: NDArray[Any], mean: PointCloud) -> None:
-        MeanLinearModel.__init__(self, components, mean.as_vector())
+        MeanLinearVectorModel.__init__(self, components, mean.as_vector())
         VectorizableBackedModel.__init__(self, mean)
-
-    def project_vector(self, instance_vector: NDArray[Any]) -> NDArray[Any]:
-        return MeanLinearModel.project(self, instance_vector)
-
-    def reconstruct_vector(self, instance_vector: NDArray[Any]) -> NDArray[Any]:
-        return MeanLinearModel.reconstruct(self, instance_vector)
-
-    def instance_vector(self, weights: NDArray[Any] | list[Any]) -> NDArray[Any]:
-        return MeanLinearModel.instance(self, weights)
-
-    def component_vector(self, index: int) -> NDArray[Any]:
-        return MeanLinearModel.component(self, index)
-
-    def project_out_vector(self, instance_vector: NDArray[Any]) -> NDArray[Any]:
-        return MeanLinearModel.project_out(self, instance_vector)
 
     def __str__(self) -> str:
         str_out = (
