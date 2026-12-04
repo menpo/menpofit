@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING, cast
+from typing import Any, TYPE_CHECKING
 
 import numpy as np
 
@@ -18,11 +18,6 @@ if TYPE_CHECKING:
     from typing import Self
     from numpy.typing import NDArray
     from menpofit.differentiable import AlignmentWarp
-
-
-def _mean_shape(pdm: PDM) -> PointCloud:
-    # The model of a PDM is built on point clouds, but menpo does not type it
-    return cast("PointCloud", pdm.model.mean())
 
 
 # TODO: Should MDT implement VComposable and VInvertible?
@@ -65,7 +60,7 @@ class ModelDrivenTransform(
         self._cached_points: NDArray[Any] | None = None
         self.dW_dl: NDArray[Any] | None = None
         if source is None:
-            source = _mean_shape(model)
+            source = model.model.mean()
         self.transform: AlignmentWarp = transform_cls(source, self.target)
 
     @property
@@ -172,7 +167,7 @@ class ModelDrivenTransform(
             Pattern Recognition (CVPR), 2008.
         """
         # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = _mean_shape(self.pdm).points
+        points = self.pdm.model.mean().points
 
         # compute:
         #   - dW/dp when p=0
@@ -299,7 +294,7 @@ class ModelDrivenTransform(
             Pattern Recognition (CVPR), 2008.
         """
         # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = _mean_shape(self.pdm).points
+        points = self.pdm.model.mean().points
 
         # compute:
         #   - dW/dp when p=0
@@ -389,7 +384,7 @@ class GlobalMDTransform(ModelDrivenTransform):
             Pattern Recognition (CVPR), 2008.
         """
         # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = _mean_shape(self.pdm).points
+        points = self.pdm.model.mean().points
 
         # compute:
         #   - dW/dp when p=0
@@ -457,7 +452,7 @@ class GlobalMDTransform(ModelDrivenTransform):
             Pattern Recognition (CVPR), 2008.
         """
         # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = _mean_shape(self.pdm).points
+        points = self.pdm.model.mean().points
 
         # compute:
         #   - dW/dp when p=0

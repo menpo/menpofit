@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING, cast
+from typing import Any, TYPE_CHECKING
 
 import warnings
 import numpy as np
@@ -407,7 +407,7 @@ class CLM(object):
         if shape_weights is None:
             shape_weights = [0]
         sm = self.shape_models[scale_index].model
-        return cast("PointCloud", sm.instance(shape_weights, normalized_weights=True))
+        return sm.instance(shape_weights, normalized_weights=True)
 
     def __str__(self) -> str:
         if self.diagonal is not None:

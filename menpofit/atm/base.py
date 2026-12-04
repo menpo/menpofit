@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, cast, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 import warnings
 import numpy as np
@@ -430,10 +430,7 @@ class ATM(object):
         sm = self.shape_models[scale_index].model
         template = self.warped_templates[scale_index]
 
-        # the shape model is built from point clouds
-        shape_instance = cast(
-            "PointCloud", sm.instance(shape_weights, normalized_weights=True)
-        )
+        shape_instance = sm.instance(shape_weights, normalized_weights=True)
         return self._instance(shape_instance, template, scale_index)
 
     def random_instance(
@@ -457,10 +454,7 @@ class ATM(object):
 
         # TODO: this bit of logic should to be transferred down to PCAModel
         shape_weights = np.random.randn(sm.n_components)
-        # the shape model is built from point clouds
-        shape_instance = cast(
-            "PointCloud", sm.instance(shape_weights, normalized_weights=True)
-        )
+        shape_instance = sm.instance(shape_weights, normalized_weights=True)
 
         return self._instance(shape_instance, template, scale_index)
 
