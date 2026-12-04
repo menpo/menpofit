@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, cast, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from menpofit.fitter import MultiScaleParametricFitter
 import menpofit.checks as checks
@@ -198,7 +198,7 @@ class GaussNewtonAPSFitter(APSFitter):
                 transform=aps.shape_models[j],
                 weight=self.weight[j],
                 use_procrustes=aps.use_procrustes,
-                template=cast("Image", aps.appearance_models[j].mean()),
+                template=aps.appearance_models[j].mean(),
                 sampling=self._sampling[j],
                 patch_shape=aps.patch_shape[j],
                 patch_normalisation=aps.patch_normalisation[j],

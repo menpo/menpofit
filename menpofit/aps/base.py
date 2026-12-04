@@ -219,8 +219,8 @@ class GenerativeAPS(object):
 
         # Initialize models' lists
         self.shape_models: list[OrthoPDM] = []
-        self.appearance_models: list[GMRFModel] = []
-        self.deformation_models: list[GMRFModel] = []
+        self.appearance_models: list[GMRFModel[Image]] = []
+        self.deformation_models: list[GMRFModel[PointCloud]] = []
 
         # Train APS
         self._train(
@@ -473,7 +473,7 @@ class GenerativeAPS(object):
         shapes: Sequence[PointCloud],
         deformation_graph: DirectedGraph,
         verbose: bool = False,
-    ) -> GMRFModel:
+    ) -> GMRFModel[PointCloud]:
         return GMRFModel(
             shapes,
             deformation_graph,
@@ -491,7 +491,7 @@ class GenerativeAPS(object):
         appearance_graph: UndirectedGraph | None,
         n_appearance_components: int | None,
         verbose: bool = False,
-    ) -> GMRFModel:
+    ) -> GMRFModel[Image]:
         if appearance_graph is not None:
             return GMRFModel(
                 images,
@@ -512,7 +512,7 @@ class GenerativeAPS(object):
         self,
         images: Sequence[Image],
         appearance_graph: UndirectedGraph | None,
-        appearance_model: GMRFModel,
+        appearance_model: GMRFModel[Image],
         verbose: bool = False,
     ) -> None:
         if appearance_graph is not None:

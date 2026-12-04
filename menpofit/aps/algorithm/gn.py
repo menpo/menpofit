@@ -57,8 +57,8 @@ class GaussNewtonBaseInterface(object):
 
     def __init__(
         self,
-        appearance_model: GMRFModel,
-        deformation_model: GMRFModel,
+        appearance_model: GMRFModel[Image],
+        deformation_model: GMRFModel[PointCloud],
         transform: OrthoPDM,
         weight: float,
         use_procrustes: bool,
@@ -364,7 +364,7 @@ class GaussNewton(object):
         self._precompute()
 
     @property
-    def appearance_model(self) -> GMRFModel:
+    def appearance_model(self) -> GMRFModel[Image]:
         r"""
         Returns the appearance GMRF model.
 
@@ -373,7 +373,7 @@ class GaussNewton(object):
         return self.interface.appearance_model
 
     @property
-    def deformation_model(self) -> GMRFModel:
+    def deformation_model(self) -> GMRFModel[PointCloud]:
         r"""
         Returns the deformation GMRF model.
 
