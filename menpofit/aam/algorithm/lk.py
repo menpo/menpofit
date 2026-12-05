@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from typing import Any, cast, TYPE_CHECKING
+from typing import Any, Generic, cast, TYPE_CHECKING
 
 import numpy as np
 
 from menpo.image import Image, MaskedImage
 from menpo.feature import gradient as fast_gradient, no_op
+
+from menpofit.differentiable import WarpT
 
 from ..result import AAMAlgorithmResult
 
@@ -16,10 +18,7 @@ if TYPE_CHECKING:
     from menpo.transform.base import Transform
     from menpofit.differentiable import ParametricWarp
     from menpofit.modelinstance import OrthoPDM
-    from menpofit.transform.modeldriven import (
-        LinearOrthoMDTransform,
-        OrthoMDTransform,
-    )
+    from menpofit.transform.modeldriven import LinearOrthoMDTransform
     from numpy.typing import NDArray
 
     # a sampling mask: the sub-sampling step, an explicit mask, or no sub-sampling
@@ -58,7 +57,7 @@ def _solve_all_ml(
 
 
 # ----------- INTERFACES -----------
-class LucasKanadeBaseInterface(object):
+class LucasKanadeBaseInterface(Generic[WarpT]):
     r"""
     Base interface for Lucas-Kanade optimization of AAMs.
 
@@ -81,7 +80,7 @@ class LucasKanadeBaseInterface(object):
 
     def __init__(
         self,
-        transform: ParametricWarp,
+        transform: WarpT,
         template: Image | MaskedImage,
         sampling: Sampling = None,
     ) -> None:
@@ -126,15 +125,27 @@ class LucasKanadeBaseInterface(object):
         )
 
     @property
-    def shape_model(self) -> PCAModel:
+    def shape_model(self) -> PCAModel[PointCloud]:
         r"""
-        Returns the shape model that exists within the model driven transform.
+        Returns the shape model of the transform: of the PDM that a model driven
+        transform wraps, or of the PDM itself.
 
         :type: `menpo.model.PCAModel`
         """
-        # the holistic interface drives an OrthoMDTransform (it wraps a PDM)
-        transform = cast("OrthoMDTransform", self.transform)
-        return transform.pdm.model
+        from menpofit.modelinstance import OrthoPDM
+        from menpofit.transform.modeldriven import OrthoMDTransform
+
+        transform = self.transform
+        if isinstance(transform, OrthoMDTransform):
+            # the holistic interfaces
+            return transform.pdm.model
+        elif isinstance(transform, OrthoPDM):
+            # the patch interfaces, and the linear ones (a LinearOrthoMDTransform is an OrthoPDM)
+            return transform.model
+        raise TypeError(
+            "{} has no shape model: the interfaces drive an OrthoMDTransform, "
+            "a LinearOrthoMDTransform or an OrthoPDM".format(type(transform).__name__)
+        )
 
     @property
     def n(self) -> int:
@@ -448,7 +459,7 @@ class LucasKanadeBaseInterface(object):
         )
 
 
-class LucasKanadeStandardInterface(LucasKanadeBaseInterface):
+class LucasKanadeStandardInterface(LucasKanadeBaseInterface[WarpT]):
     r"""
     Interface for Lucas-Kanade optimization of standard AAMs. Suitable for
     `menpofit.aam.HolisticAAM`.
@@ -474,7 +485,7 @@ class LucasKanadeStandardInterface(LucasKanadeBaseInterface):
     def __init__(
         self,
         appearance_model: PCAModel[MaskedImage],
-        transform: ParametricWarp,
+        transform: WarpT,
         template: MaskedImage,
         sampling: Sampling = None,
     ) -> None:
@@ -484,22 +495,13 @@ class LucasKanadeStandardInterface(LucasKanadeBaseInterface):
         self.appearance_model = appearance_model
 
 
-class LucasKanadeLinearInterface(LucasKanadeStandardInterface):
+class LucasKanadeLinearInterface(
+    LucasKanadeStandardInterface["LinearOrthoMDTransform"]
+):
     r"""
     Interface for Lucas-Kanade optimization of linear AAMs. Suitable for
     `menpofit.aam.LinearAAM` and `menpofit.aam.LinearMaskedAAM`.
     """
-
-    @property
-    def shape_model(self) -> PCAModel:
-        r"""
-        Returns the shape model of the AAM.
-
-        :type: `menpo.model.PCAModel`
-        """
-        # the linear interface drives a LinearOrthoMDTransform
-        transform = cast("LinearOrthoMDTransform", self.transform)
-        return transform.model
 
     def algorithm_result(
         self,
@@ -544,8 +546,7 @@ class LucasKanadeLinearInterface(LucasKanadeStandardInterface):
         # TODO: Separate result for linear AAMs that stores both the sparse
         #       and dense shapes per iteration (@patricksnape will fix this)
         # This means that the linear AAM will only store the sparse shapes
-        transform = cast("LinearOrthoMDTransform", self.transform)
-        shapes = [transform.from_vector(p).sparse_target for p in shape_parameters]
+        shapes = [self.transform.from_vector(p).sparse_target for p in shape_parameters]
         return AAMAlgorithmResult(
             shapes=shapes,
             shape_parameters=shape_parameters,
@@ -557,7 +558,7 @@ class LucasKanadeLinearInterface(LucasKanadeStandardInterface):
         )
 
 
-class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
+class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
     r"""
     Base interface for Lucas-Kanade optimization of patch-based AAMs.
 
@@ -614,16 +615,6 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface):
         self.gradient2_mask = np.nonzero(
             np.tile(image_mask[None, None, ...], (2, 2, 1, 1, 1, 1, 1))
         )
-
-    @property
-    def shape_model(self) -> PCAModel:
-        r"""
-        Returns the shape model that exists within the model driven transform.
-
-        :type: `menpo.model.PCAModel`
-        """
-        # the patch interface drives an OrthoPDM
-        return cast("OrthoPDM", self.transform).model
 
     def warp_jacobian(self) -> NDArray[Any]:
         r"""

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, cast, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 import numpy as np
 
@@ -9,6 +9,7 @@ from menpofit.aam.algorithm.lk import (
     LucasKanadeBaseInterface,
     LucasKanadePatchBaseInterface,
 )
+from menpofit.differentiable import WarpT
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
 
 
 # ----------- INTERFACES -----------
-class ATMLucasKanadeStandardInterface(LucasKanadeBaseInterface):
+class ATMLucasKanadeStandardInterface(LucasKanadeBaseInterface[WarpT]):
     r"""
     Interface for Lucas-Kanade optimization of standard ATM. Suitable for
     :map:`HolisticATM`.
@@ -45,7 +46,7 @@ class ATMLucasKanadeStandardInterface(LucasKanadeBaseInterface):
 
     def __init__(
         self,
-        transform: ParametricWarp,
+        transform: WarpT,
         template: Image | MaskedImage,
         sampling: Sampling = None,
     ) -> None:
@@ -98,22 +99,13 @@ class ATMLucasKanadeStandardInterface(LucasKanadeBaseInterface):
         )
 
 
-class ATMLucasKanadeLinearInterface(ATMLucasKanadeStandardInterface):
+class ATMLucasKanadeLinearInterface(
+    ATMLucasKanadeStandardInterface["LinearOrthoMDTransform"]
+):
     r"""
     Interface for Lucas-Kanade optimization of linear ATM. Suitable for
     `menpofit.atm.LinearATM` and `menpofit.atm.LinearMaskedATM`.
     """
-
-    @property
-    def shape_model(self) -> PCAModel:
-        r"""
-        Returns the shape model of the ATM.
-
-        :type: `menpo.model.PCAModel`
-        """
-        # the linear interface drives a LinearOrthoMDTransform
-        transform = cast("LinearOrthoMDTransform", self.transform)
-        return transform.model
 
     def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters
         self,
@@ -153,8 +145,7 @@ class ATMLucasKanadeLinearInterface(ATMLucasKanadeStandardInterface):
         # TODO: Separate result for linear ATM that stores both the sparse
         #       and dense shapes per iteration (@patricksnape will fix this)
         # This means that the linear ATM will only store the sparse shapes
-        transform = cast("LinearOrthoMDTransform", self.transform)
-        shapes = [transform.from_vector(p).sparse_target for p in shape_parameters]
+        shapes = [self.transform.from_vector(p).sparse_target for p in shape_parameters]
         return ParametricIterativeResult(
             shapes=shapes,
             shape_parameters=shape_parameters,

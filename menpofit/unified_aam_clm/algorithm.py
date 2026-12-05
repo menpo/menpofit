@@ -49,7 +49,7 @@ class UnifiedAlgorithm(object):
 
     def __init__(
         self,
-        aam_interface: LucasKanadeStandardInterface,
+        aam_interface: LucasKanadeStandardInterface[OrthoMDTransform],
         expert_ensemble: CorrelationFilterExpertEnsemble,
         patch_shape: Sequence[Any],
         response_covariance: float,
@@ -61,8 +61,7 @@ class UnifiedAlgorithm(object):
         self.interface = aam_interface
         self.appearance_model = self.interface.appearance_model
         self.template = self.appearance_model.mean()
-        # the unified model always drives an OrthoMDTransform
-        self.transform = cast("OrthoMDTransform", self.interface.transform)
+        self.transform = self.interface.transform
         check_model(self.transform.pdm, OrthoPDM)
 
         # CLM part ------------------------------------------------------------
