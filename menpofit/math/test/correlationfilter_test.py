@@ -1,7 +1,8 @@
 import numpy as np
+import pytest
 from numpy.fft import fft2, ifft2, ifftshift
 
-from menpofit.math.correlationfilter import mccf, mosse
+from menpofit.math.correlationfilter import imccf, imosse, mccf, mosse
 from menpofit.math.fft_utils import pad
 
 
@@ -46,3 +47,30 @@ def test_mosse_equals_single_channel_mccf():
     assert np.allclose(f_mosse, f_mccf, rtol=0, atol=1e-12)
     assert np.allclose(sXY_mosse, sXY_mccf)
     assert np.allclose(sXX_mosse, sXX_mccf[0])
+
+
+@pytest.mark.parametrize(
+    "cf, icf, k", [(mosse, imosse, 2), (mccf, imccf, 1), (mccf, imccf, 3)]
+)
+def test_incremental_training_equals_batch_training(cf, icf, k):
+    X, y = _training_set(n=7, k=k)
+    f_batch, sXY_batch, sXX_batch = cf(X, y, l=0.1)
+    _, sXY_old, sXX_old = cf(X[:4], y, l=0.1)
+    f_incr, sXY_incr, sXX_incr = icf(sXY_old, sXX_old, X[4:], y, l=0.1)
+    assert np.allclose(sXY_incr, sXY_batch, rtol=1e-12, atol=0)
+    assert np.allclose(sXX_incr, sXX_batch, rtol=1e-12, atol=0)
+    assert np.allclose(f_incr, f_batch, rtol=0, atol=1e-12 * np.abs(f_batch).max())
+
+
+@pytest.mark.parametrize("cf, icf", [(mosse, imosse), (mccf, imccf)])
+def test_forgetting_factor_discounts_the_old_energies(cf, icf):
+    X, y = _training_set(n=7, k=1)
+    _, sXY_old, sXX_old = cf(X[:4], y, l=0.1)
+    _, sXY_new, sXX_new = cf(X[4:], y, l=0.1)
+    _, sXY, sXX = icf(sXY_old, sXX_old, X[4:], y, l=0.1, f=0.25)
+    assert np.allclose(sXY, 0.25 * sXY_old + sXY_new)
+    assert np.allclose(sXX, 0.25 * sXX_old + sXX_new)
+    # forgetting everything leaves the filter of the new images alone
+    f_forget, _, _ = icf(sXY_old, sXX_old, X[4:], y, l=0.1, f=0.0)
+    f_new, _, _ = cf(X[4:], y, l=0.1)
+    assert np.allclose(f_forget, f_new, rtol=0, atol=1e-12)
