@@ -111,7 +111,7 @@ def noisy_alignment_similarity_transform(
         r = rotate_ccw_about_centre(target, rotation_noise)
         t = Translation(translation_noise)
     elif noise_type == "uniform":
-        scale_noise = noise_percentage[0] * 0.5 * (2 * np.random.randn(1)[0] - 1)
+        scale_noise = noise_percentage[0] * 0.5 * (2 * np.random.rand(1)[0] - 1)
         rotation_noise = noise_percentage[1] * 180 * (2 * np.random.rand(1)[0] - 1)
         translation_noise = (
             noise_percentage[2] * target.range() * (2 * np.random.rand(2) - 1)
