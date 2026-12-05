@@ -80,11 +80,6 @@ disallow_untyped_defs = false
 disallow_incomplete_defs = false
 
 [[tool.mypy.overrides]]
-# menpo ships its types from 0.13 (py.typed); until then mypy is pointed at its source
-module = ["menpo", "menpo.*"]
-follow_untyped_imports = true
-
-[[tool.mypy.overrides]]
 module = ["dlib", "dlib.*", "pyfftw", "pyfftw.*"]
 ignore_missing_imports = true
 
