@@ -38,8 +38,9 @@ def _solve_all_map(
     p: NDArray[Any],
     m: int,
     n: int,
+    K: NDArray[Any] | None = None,
 ) -> tuple[NDArray[Any], NDArray[Any]]:
-    return _solve_all_map_from_Je(H, J.T.dot(e), Ja_prior, c, Js_prior, p, m, n)
+    return _solve_all_map_from_Je(H, J.T.dot(e), Ja_prior, c, Js_prior, p, m, n, K)
 
 
 def _solve_all_map_from_Je(
@@ -51,16 +52,40 @@ def _solve_all_map_from_Je(
     p: NDArray[Any],
     m: int,
     n: int,
+    K: NDArray[Any] | None = None,
 ) -> tuple[NDArray[Any], NDArray[Any]]:
-    # the MAP solution, given the Hessian and the projection J^T e of the residual on the Jacobian
+    # the MAP solution, given the Hessian and the projection J^T e of the residual on the Jacobian; the prior is
+    # on the parameters after the update, p + K dp (K the identity for an additive update)
     if n != H.shape[0] - m:
         # Bidirectional Compositional case
         Js_prior = np.hstack((Js_prior, Js_prior))
         p = np.hstack((p, p))
-    J_prior = np.hstack((Ja_prior, Js_prior))
-    H = H + np.diag(J_prior)  # not in place: the caller's Hessian may be kept
-    dq = -np.linalg.solve(H, J_prior * np.hstack((c, p)) + Je)
+        K = None if K is None else _block_diagonal(K, K)
+    H = H + np.diag(
+        np.hstack((Ja_prior, np.zeros_like(Js_prior)))
+    )  # not in place: the caller's may be kept
+    H_ss, Je_s = _shape_prior_terms(Js_prior, p, K)
+    H[m:, m:] += H_ss
+    Je = Je + np.hstack((Ja_prior * c, Je_s))
+    dq = -np.linalg.solve(H, Je)
     return dq[:m], dq[m:]
+
+
+def _shape_prior_terms(
+    J_prior: NDArray[Any], p: NDArray[Any], K: NDArray[Any] | None
+) -> tuple[NDArray[Any], NDArray[Any]]:
+    # the Hessian and gradient (at dp = 0) of the prior (p + K dp)^T diag(J_prior) (p + K dp) / 2
+    if K is None:
+        return np.diag(J_prior), J_prior * p
+    KD = K.T * J_prior
+    return KD.dot(K), KD.dot(p)
+
+
+def _block_diagonal(A: NDArray[Any], B: NDArray[Any]) -> NDArray[Any]:
+    out = np.zeros((A.shape[0] + B.shape[0], A.shape[1] + B.shape[1]))
+    out[: A.shape[0], : A.shape[1]] = A
+    out[A.shape[0] :, A.shape[1] :] = B
+    return out
 
 
 def _solve_all_ml(
@@ -227,6 +252,24 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         cast("ModelDrivenTransform", self.transform).compose_after_from_vector_inplace(
             -dp if inverse else dp
         )
+
+    def parameter_jacobian(self, inverse: bool) -> NDArray[Any]:
+        r"""
+        The first order change of the parameters per unit of the increment
+        that :meth:`compose_warp` composes with: the parameters after the update
+        are ``p + K dp``.
+
+        Parameters
+        ----------
+        inverse : `bool`
+            Whether the warp is composed with the inverse of the increment.
+
+        Returns
+        -------
+        K : ``(n_params, n_params)`` `ndarray`
+        """
+        Jp = cast("ModelDrivenTransform", self.transform).Jp()
+        return -Jp if inverse else Jp
 
     def jacobian_gram(self, J: NDArray[Any]) -> NDArray[Any]:
         r"""
@@ -422,6 +465,7 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         e: NDArray[Any],
         J_prior: NDArray[Any],
         p: NDArray[Any],
+        K: NDArray[Any] | None = None,
     ) -> NDArray[Any]:
         r"""
         Computes and returns the MAP solution.
@@ -438,26 +482,36 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
             The prior on the shape model.
         p : ``(n_params, )`` `ndarray`
             The current estimation of the shape parameters.
+        K : ``(n_params, n_params)`` `ndarray` or ``None``, optional
+            The first order change of the parameters per unit of the increment
+            (``None`` for the identity, an additive update): the prior is on
+            the parameters after the update, ``p + K dp``.
 
         Returns
         -------
         params : ``(n_params, )`` `ndarray`
             The MAP solution.
         """
-        return cls._map_solution(H, J.T.dot(e), J_prior, p)
+        return cls._map_solution(H, J.T.dot(e), J_prior, p, K)
 
     @staticmethod
     def _map_solution(
-        H: NDArray[Any], Je: NDArray[Any], J_prior: NDArray[Any], p: NDArray[Any]
+        H: NDArray[Any],
+        Je: NDArray[Any],
+        J_prior: NDArray[Any],
+        p: NDArray[Any],
+        K: NDArray[Any] | None = None,
     ) -> NDArray[Any]:
-        # the MAP solution, given the Hessian and the projection J^T e of the residual on the Jacobian
+        # the MAP solution, given the Hessian and the projection J^T e of the residual on the Jacobian; the prior is
+        # on the parameters after the update, p + K dp (K the identity for an additive update)
         if p.shape[0] != H.shape[0]:
             # Bidirectional Compositional case
             J_prior = np.hstack((J_prior, J_prior))
             p = np.hstack((p, p))
+            K = None if K is None else _block_diagonal(K, K)
+        H_prior, Je_prior = _shape_prior_terms(J_prior, p, K)
         # not in place: a precomputed Hessian is passed (project-out and ATM inverse compositional)
-        H = H + np.diag(J_prior)
-        return -np.linalg.solve(H, J_prior * p + Je)
+        return -np.linalg.solve(H + H_prior, Je + Je_prior)
 
     @classmethod
     def solve_shape_ml(
@@ -501,6 +555,7 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         c: NDArray[Any],
         Js_prior: NDArray[Any],
         p: NDArray[Any],
+        K: NDArray[Any] | None = None,
     ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Computes and returns the MAP solution.
@@ -529,7 +584,7 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         app_params : ``(n_app_params, )`` `ndarray`
             The MAP solution for the appearance parameters.
         """
-        return _solve_all_map(H, J, e, Ja_prior, c, Js_prior, p, self.m, self.n)
+        return _solve_all_map(H, J, e, Ja_prior, c, Js_prior, p, self.m, self.n, K)
 
     def solve_all_ml(
         self, H: NDArray[Any], J: NDArray[Any], e: NDArray[Any]
@@ -666,6 +721,23 @@ class LucasKanadeLinearInterface(
         self.transform._from_vector_inplace(
             self.transform.as_vector() + (-dp if inverse else dp)
         )
+
+    def parameter_jacobian(self, inverse: bool) -> NDArray[Any]:
+        r"""
+        The first order change of the parameters per unit of the increment:
+        plus or minus the identity, as the update is additive.
+
+        Parameters
+        ----------
+        inverse : `bool`
+            Whether the parameters move by ``-dp``.
+
+        Returns
+        -------
+        K : ``(n_params, n_params)`` `ndarray`
+        """
+        identity = np.eye(self.transform.n_parameters)
+        return -identity if inverse else identity
 
     def algorithm_result(
         self,
@@ -815,6 +887,31 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
         self.transform.set_target(
             PointCloud(self.transform.target.points + displacement)
         )
+
+    def parameter_jacobian(self, inverse: bool) -> NDArray[Any]:
+        r"""
+        The first order change of the parameters per unit of the increment
+        that :meth:`compose_warp` composes with: the least squares fit of the
+        shape model's Jacobian at the current parameters to the landmarks'
+        displacement. The parameters after the update are ``p + K dp``.
+
+        Parameters
+        ----------
+        inverse : `bool`
+            Whether the landmarks move by the inverse of the increment.
+
+        Returns
+        -------
+        K : ``(n_params, n_params)`` `ndarray`
+        """
+        dX_dp = self.transform.d_dp(None)
+        n_params = dX_dp.shape[1]
+        K = np.linalg.lstsq(
+            dX_dp.transpose(0, 2, 1).reshape(-1, n_params),
+            self._rest_d_dp.transpose(0, 2, 1).reshape(-1, n_params),
+            rcond=None,
+        )[0]
+        return -K if inverse else K
 
     def warp(self, image: Image) -> Image:
         r"""
@@ -1159,14 +1256,17 @@ class LucasKanade(object):
         Je = J_m.T.dot(e_m) - GM.T.dot(self.pinv_A_m.dot(e_m))
         return H, Je
 
-    #: whether the warp is composed with the inverse of the increment (p - dp), not with it (p + dp)
+    #: whether the warp is composed with the inverse of the increment, not with it
     _inverse_composition = False
 
     def _map_shape_parameters(self) -> NDArray[Any]:
-        # The shape parameters as the MAP solution of the increment takes them: it solves for dp with the prior on
-        # the parameters after the update, p + dp, which for an inverse composition (p - dp) is that of -p.
-        p = self.transform.as_vector()
-        return -p if self._inverse_composition else p
+        # the current shape parameters: the MAP solution of the increment has the prior on those after the update
+        return self.transform.as_vector()
+
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        # K, the first order change of the parameters per unit of the increment: the parameters after the update
+        # are p + K dp
+        return self.interface.parameter_jacobian(inverse=self._inverse_composition)
 
     def _appearance_instance(self, weights: NDArray[Any]) -> Image:
         instance = self.appearance_model.instance(weights)
@@ -1320,7 +1420,11 @@ class ProjectOutForwardCompositional(ProjectOut):
         # solve for increments on the shape parameters
         if map_inference:
             return self.interface._map_solution(
-                JQJ_m, JQe_m, self.s2_inv_L, self._map_shape_parameters()
+                JQJ_m,
+                JQe_m,
+                self.s2_inv_L,
+                self._map_shape_parameters(),
+                K=self._map_parameter_jacobian(),
             )
         return -np.linalg.solve(JQJ_m, JQe_m)
 
@@ -1362,6 +1466,7 @@ class ProjectOutInverseCompositional(ProjectOut):
                 self.e_m,
                 self.s2_inv_L,
                 self._map_shape_parameters(),
+                K=self._map_parameter_jacobian(),
             )
         else:
             return -self.pinv_QJ_m.dot(self.e_m)
@@ -1565,6 +1670,7 @@ class Simultaneous(LucasKanade):
                 self._map_shape_parameters(),
                 self.m,
                 self.n,
+                self._map_parameter_jacobian(),
             )
         dq = -np.linalg.solve(H_sim_m, Je_sim_m)
         return dq[: self.m], dq[self.m :]
@@ -1732,6 +1838,7 @@ class Alternating(LucasKanade):
                     e_m - self.A_m.dot(dc),
                     self.s2_inv_L,
                     self._map_shape_parameters(),
+                    K=self._map_parameter_jacobian(),
                 )
             else:
                 self.dp = self.interface.solve_shape_ml(
@@ -1916,7 +2023,12 @@ class ModifiedAlternating(Alternating):
             # solve for increments on the shape parameters
             if map_inference:
                 self.dp = self.interface.solve_shape_map(
-                    H_m, J_m, e_m, self.s2_inv_L, self._map_shape_parameters()
+                    H_m,
+                    J_m,
+                    e_m,
+                    self.s2_inv_L,
+                    self._map_shape_parameters(),
+                    K=self._map_parameter_jacobian(),
                 )
             else:
                 self.dp = self.interface.solve_shape_ml(H_m, J_m, e_m)
@@ -2108,7 +2220,11 @@ class Wiberg(LucasKanade):
             # solve for increments on the shape parameters
             if map_inference:
                 self.dp = self.interface._map_solution(
-                    JQJ_m, JQe_m, self.s2_inv_L, self._map_shape_parameters()
+                    JQJ_m,
+                    JQe_m,
+                    self.s2_inv_L,
+                    self._map_shape_parameters(),
+                    K=self._map_parameter_jacobian(),
                 )
             else:
                 self.dp = -np.linalg.solve(JQJ_m, JQe_m)
