@@ -197,3 +197,68 @@ def test_gradient_residuals_forward_additive_steps_match_forward_compositional(
         algorithm.run(image, initial, max_iters=3)
         shapes.append(transform.apply(source.points))
     assert shapes[0] == pytest.approx(shapes[1], abs=1e-8)
+
+
+def _finite_difference_jacobian(template, transform, features, h=1e-3):
+    # derivative of the features of the template warped by p (cubic
+    # interpolation) at the identity
+    p0 = transform.as_vector()
+    columns = []
+    for j in range(p0.size):
+        e = np.zeros_like(p0)
+        e[j] = h
+        warped = [
+            template.warp_to_mask(
+                template.mask,
+                transform.from_vector(p0 + sign * e),
+                warp_landmarks=False,
+                order=3,
+            )
+            for sign in (1, -1)
+        ]
+        columns.append((features(warped[0]) - features(warped[1])) / (2 * h))
+    return np.stack(columns, axis=-1)
+
+
+@pytest.mark.parametrize("residual_cls", [GradientImages, GradientCorrelation])
+def test_gradient_residual_steepest_descent_images_match_finite_differences(
+    residual_cls,
+):
+    # the derivatives of the features used to be "symmetrised" (d_x f_y set to
+    # d_y f_x), which holds for a gradient but not for the normalised gradient
+    # or the unit orientation field: relative error 0.23 (GI) and 0.35 (GC)
+    _, template, source, _ = _scene()
+    transform = DifferentiableAlignmentAffine(source, source)
+    dW_dp = np.rollaxis(transform.d_dp(template.indices()), -1)
+    dW_dp = dW_dp.reshape(dW_dp.shape[:1] + template.shape + dW_dp.shape[-1:])
+    residual = residual_cls()
+    sdi, _ = residual.steepest_descent_images(template, dW_dp)
+    g = _gradient_vectors(template)
+    norm = np.sqrt((g**2).sum(axis=0))
+    if residual_cls is GradientImages:
+        median = np.median(norm)  # the regularisation is a constant of the fit
+
+        def features(image):
+            gi = _gradient_vectors(image)
+            return gi / (np.sqrt((gi**2).sum(axis=0)) + median)
+
+        # interior pixels
+        mask = np.zeros(template.shape, dtype=bool)
+        mask[5:-5, 5:-5] = True
+        tolerance = 0.18
+    else:
+        phi = np.arctan2(g[0], g[1])
+
+        def features(image):
+            gi = _gradient_vectors(image)
+            return np.sin(np.arctan2(gi[0], gi[1]) - phi)
+
+        # interior pixels with a well-defined orientation
+        mask = np.zeros(template.shape, dtype=bool)
+        mask[5:-5, 5:-5] = True
+        mask &= norm > np.median(norm)
+        tolerance = 0.2
+    expected = _finite_difference_jacobian(template, transform, features)
+    sdi = sdi.reshape(expected.shape)
+    error = np.linalg.norm((sdi - expected)[..., mask, :])
+    assert error / np.linalg.norm(expected[..., mask, :]) < tolerance
