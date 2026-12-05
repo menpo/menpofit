@@ -261,7 +261,7 @@ class ParametricAppearanceGaussNewton(ParametricAppearanceSDAlgorithm):
         compute_error: Callable[..., float] = euclidean_bb_normalised_error,
         alpha: float = 0,
         bias: bool = True,
-        alpha2: int = 0,
+        alpha2: float = 0,
     ) -> None:
         super(ParametricAppearanceGaussNewton, self).__init__(
             appearance_model_cls=appearance_model_cls
