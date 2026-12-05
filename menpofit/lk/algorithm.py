@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, TYPE_CHECKING
 
-from scipy.linalg import norm
+from scipy.linalg import lu_factor, lu_solve, norm
 import numpy as np
 
 from .result import LucasKanadeAlgorithmResult
@@ -392,6 +392,8 @@ class InverseCompositional(LucasKanade):
         self.filtered_J, J = self.residual.steepest_descent_images(self.template, dW_dp)
         # compute hessian
         self.H = self.residual.hessian(self.filtered_J, sdi2=J)
+        # the Hessian is fixed: factor it once
+        self._H_factor = lu_factor(self.H)
 
     def run(
         self,
@@ -454,7 +456,7 @@ class InverseCompositional(LucasKanade):
             )
 
             # compute gradient descent parameter updates
-            dp: NDArray[np.float64] = np.real(np.linalg.solve(self.H, sd_dp))
+            dp: NDArray[np.float64] = np.real(lu_solve(self._H_factor, sd_dp))
 
             # update warp
             inv_dp = self.transform.pseudoinverse_vector(dp)
