@@ -55,7 +55,7 @@ def _solve_all_map_from_Je(
         Js_prior = np.hstack((Js_prior, Js_prior))
         p = np.hstack((p, p))
     J_prior = np.hstack((Ja_prior, Js_prior))
-    H += np.diag(J_prior)
+    H = H + np.diag(J_prior)  # not in place: the caller's Hessian may be kept
     dq = -np.linalg.solve(H, J_prior * np.hstack((c, p)) + Je)
     return dq[:m], dq[m:]
 
@@ -394,7 +394,8 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
             # Bidirectional Compositional case
             J_prior = np.hstack((J_prior, J_prior))
             p = np.hstack((p, p))
-        H += np.diag(J_prior)
+        # not in place: a precomputed Hessian is passed (project-out and ATM inverse compositional)
+        H = H + np.diag(J_prior)
         return -np.linalg.solve(H, J_prior * p + Je)
 
     @classmethod
@@ -946,7 +947,8 @@ class LucasKanade(object):
         sm_noise_variance = self.interface.shape_model.noise_variance() or 1
         s2 = self.appearance_model.noise_variance() / sm_noise_variance
         L = self.interface.shape_model.eigenvalues
-        self.s2_inv_L = np.hstack((np.ones((4,)), s2 / L))
+        # no prior on the global (similarity) parameters, which place the shape in the image (as the CLMs have)
+        self.s2_inv_L = np.hstack((np.zeros(self.n - len(L)), s2 / L))
         # compute appearance model prior
         S = self.appearance_model.eigenvalues
         self.s2_inv_S = s2 / S
@@ -962,6 +964,15 @@ class LucasKanade(object):
         H = J_m.T.dot(J_m) - M.T.dot(GM)
         Je = J_m.T.dot(e_m) - GM.T.dot(self.pinv_A_m.dot(e_m))
         return H, Je
+
+    #: whether the warp is composed with the inverse of the increment (p - dp), not with it (p + dp)
+    _inverse_composition = False
+
+    def _map_shape_parameters(self) -> NDArray[Any]:
+        # The shape parameters as the MAP solution of the increment takes them: it solves for dp with the prior on
+        # the parameters after the update, p + dp, which for an inverse composition (p - dp) is that of -p.
+        p = self.transform.as_vector()
+        return -p if self._inverse_composition else p
 
     def _appearance_instance(self, weights: NDArray[Any]) -> Image:
         instance = self.appearance_model.instance(weights)
@@ -1115,7 +1126,7 @@ class ProjectOutForwardCompositional(ProjectOut):
         # solve for increments on the shape parameters
         if map_inference:
             return self.interface._map_solution(
-                JQJ_m, JQe_m, self.s2_inv_L, self.transform.as_vector()
+                JQJ_m, JQe_m, self.s2_inv_L, self._map_shape_parameters()
             )
         return -np.linalg.solve(JQJ_m, JQe_m)
 
@@ -1131,6 +1142,8 @@ class ProjectOutInverseCompositional(ProjectOut):
     r"""
     Project-out Inverse Compositional (POIC) Gauss-Newton algorithm.
     """
+
+    _inverse_composition = True
 
     def _precompute(self) -> None:
         # call super method
@@ -1154,7 +1167,7 @@ class ProjectOutInverseCompositional(ProjectOut):
                 self.QJ_m,
                 self.e_m,
                 self.s2_inv_L,
-                self.transform.as_vector(),
+                self._map_shape_parameters(),
             )
         else:
             return -self.pinv_QJ_m.dot(self.e_m)
@@ -1361,7 +1374,7 @@ class Simultaneous(LucasKanade):
                 self.s2_inv_S,
                 self.c,
                 self.s2_inv_L,
-                self.transform.as_vector(),
+                self._map_shape_parameters(),
                 self.m,
                 self.n,
             )
@@ -1392,6 +1405,8 @@ class SimultaneousInverseCompositional(Simultaneous):
     r"""
     Simultaneous Inverse Compositional (SIC) Gauss-Newton algorithm.
     """
+
+    _inverse_composition = True
 
     def _precompute(self) -> None:
         super()._precompute()
@@ -1512,7 +1527,7 @@ class Alternating(LucasKanade):
         while k < max_iters and eps > self.eps:
             # solve for increment on the appearance parameters
             if map_inference:
-                Ae_m_map = -self.s2_inv_S * c + self.A_m.dot(e_m + Jdp)
+                Ae_m_map = -self.s2_inv_S * c + self.A_m.T.dot(e_m + Jdp)
                 dc = np.linalg.solve(self.AA_m_map, Ae_m_map)
             else:
                 dc = self.pinv_A_m.dot(e_m + Jdp)
@@ -1526,9 +1541,9 @@ class Alternating(LucasKanade):
                 self.dp = self.interface.solve_shape_map(
                     H_m,
                     J_m,
-                    e_m - self.A_m.T.dot(dc),
+                    e_m - self.A_m.dot(dc),
                     self.s2_inv_L,
-                    self.transform.as_vector(),
+                    self._map_shape_parameters(),
                 )
             else:
                 self.dp = self.interface.solve_shape_ml(
@@ -1603,6 +1618,8 @@ class AlternatingInverseCompositional(Alternating):
     r"""
     Alternating Inverse Compositional (AIC) Gauss-Newton algorithm.
     """
+
+    _inverse_composition = True
 
     def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped appearance model gradient
@@ -1711,7 +1728,7 @@ class ModifiedAlternating(Alternating):
             # solve for increments on the shape parameters
             if map_inference:
                 self.dp = self.interface.solve_shape_map(
-                    H_m, J_m, e_m, self.s2_inv_L, self.transform.as_vector()
+                    H_m, J_m, e_m, self.s2_inv_L, self._map_shape_parameters()
                 )
             else:
                 self.dp = self.interface.solve_shape_ml(H_m, J_m, e_m)
@@ -1781,6 +1798,8 @@ class ModifiedAlternatingInverseCompositional(ModifiedAlternating):
     r"""
     Modified Alternating Inverse Compositional (MAIC) Gauss-Newton algorithm
     """
+
+    _inverse_composition = True
 
     def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped appearance model gradient
@@ -1901,7 +1920,7 @@ class Wiberg(LucasKanade):
             # solve for increments on the shape parameters
             if map_inference:
                 self.dp = self.interface._map_solution(
-                    JQJ_m, JQe_m, self.s2_inv_L, self.transform.as_vector()
+                    JQJ_m, JQe_m, self.s2_inv_L, self._map_shape_parameters()
                 )
             else:
                 self.dp = -np.linalg.solve(JQJ_m, JQe_m)
@@ -1972,6 +1991,8 @@ class WibergInverseCompositional(Wiberg):
     r"""
     Wiberg Inverse Compositional (WIC) Gauss-Newton algorithm.
     """
+
+    _inverse_composition = True
 
     def _precompute(self) -> None:
         super()._precompute()
