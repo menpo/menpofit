@@ -326,9 +326,11 @@ class SSD(Residual):
             if k is None:
                 return x.T.dot(x)
             else:
+                # x: ch x h x w, filtered on every channel by the (h x w)
+                # Fourier-domain kernel
                 x = x.reshape((-1,) + k.shape[-2:])
-                kx = ifftn(k[..., None] * fftn(x, axes=(-2, -1)), axes=(-2, -1))
-                return x.ravel().T.dot(kx.ravel())
+                kx = ifftn(k * fftn(x, axes=(-2, -1)), axes=(-2, -1))
+                return np.real(x.ravel().dot(kx.ravel()))
 
         return cost_closure(self._error_img, self._kernel)
 
@@ -506,8 +508,10 @@ class FourierSSD(Residual):
             if k is None:
                 return x.ravel().T.dot(x.ravel())
             else:
-                kx = ifftn(k[..., None] * fftn(x, axes=(-2, -1)), axes=(-2, -1))
-                return x.ravel().T.dot(kx.ravel())
+                # x: ch x h x w, filtered on every channel by the (h x w)
+                # Fourier-domain kernel
+                kx = ifftn(k * fftn(x, axes=(-2, -1)), axes=(-2, -1))
+                return np.real(x.ravel().dot(kx.ravel()))
 
         return cost_closure(self._error_img, self._kernel)
 
