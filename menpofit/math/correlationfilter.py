@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING, cast
 
 import numpy as np
 from numpy.fft import fft2, ifft2, ifftshift
@@ -108,7 +108,6 @@ def mosse(
 def imosse(
     A: NDArray[Any],
     B: NDArray[Any],
-    n_ab: float,
     X: NDArray[Any],
     y: NDArray[Any],
     l: float = 0.01,
@@ -127,8 +126,6 @@ def imosse(
     B : ``(N, N)`` `ndarray`
         The current cross-correlation array, where
         ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``.
-    n_ab : `int`
-        The current number of images.
     X : ``(n_images, n_channels, image_h, image_w)`` `ndarray`
         The training images (patches).
     y : ``(1, response_h, response_w)`` `ndarray`
@@ -142,9 +139,11 @@ def imosse(
         of the desired response. If ``False``, the filter's shape is equal to:
         ``X[0].shape + y.shape - 1``
     f : ``[0, 1]`` `float`, optional
-        Forgetting factor that weights the relative contribution of new
-        samples vs old samples. If ``1.0``, all samples are weighted equally.
-        If ``<1.0``, more emphasis is put on the new samples.
+        Forgetting factor: the old energies are multiplied by it before the
+        new images' energies are added, i.e. ``sXY = f * A + sXY_new`` and
+        ``sXX = f * B + sXX_new``. If ``1.0``, all samples are weighted equally
+        and the result is that of training on all images at once. If ``<1.0``,
+        more emphasis is put on the new samples.
 
     Returns
     -------
@@ -166,20 +165,11 @@ def imosse(
         (CVPR), 2010.
     """
     # number of images; number of channels, height and width
-    n_x, k, hz, wz = X.shape
+    _, k, hz, wz = X.shape
 
     # height and width of desired responses
     _, hy, wy = y.shape
     y_shape = (hy, wy)
-
-    # multiply the number of samples used to produce the auto and cross
-    # spectral energy matrices A and B by forgetting factor
-    n_ab *= f
-    # total number of samples
-    n = n_ab + n_x
-    # compute weighting factors
-    nu_ab = n_ab / n
-    nu_x = n_x / n
 
     # extended shape
     ext_h = hz + hy - 1
@@ -206,10 +196,11 @@ def imosse(
         sXX += fft_ext_x.conj() * fft_ext_x
         sXY += fft_ext_x.conj() * fft_ext_y
 
-    # combine old and new auto and cross spectral energy matrices
-    sXY = nu_ab * A + nu_x * sXY
-    sXX = nu_ab * B + nu_x * sXX
     assert not isinstance(sXX, int) and not isinstance(sXY, int)  # X is not empty
+    # the energies are sums over the training images: add the old ones,
+    # discounted by the forgetting factor, to the new images' energies
+    sXY = sXY + f * A
+    sXX = sXX + f * B
     # compute desired correlation filter
     fft_ext_f = sXY / (sXX + l)
     # reshape extended filter to extended image shape
@@ -331,7 +322,6 @@ def mccf(
 def imccf(
     A: NDArray[Any],
     B: dia_matrix,
-    n_ab: float,
     X: NDArray[Any],
     y: NDArray[Any],
     l: float = 0.01,
@@ -350,8 +340,6 @@ def imccf(
     B : ``(N, N)`` `ndarray`
         The current cross-correlation array, where
         ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``.
-    n_ab : `int`
-        The current number of images.
     X : ``(n_images, n_channels, image_h, image_w)`` `ndarray`
         The training images (patches).
     y : ``(1, response_h, response_w)`` `ndarray`
@@ -365,9 +353,11 @@ def imccf(
         of the desired response. If ``False``, the filter's shape is equal to:
         ``X[0].shape + y.shape - 1``
     f : ``[0, 1]`` `float`, optional
-        Forgetting factor that weights the relative contribution of new
-        samples vs old samples. If ``1.0``, all samples are weighted equally.
-        If ``<1.0``, more emphasis is put on the new samples.
+        Forgetting factor: the old energies are multiplied by it before the
+        new images' energies are added, i.e. ``sXY = f * A + sXY_new`` and
+        ``sXX = f * B + sXX_new``. If ``1.0``, all samples are weighted equally
+        and the result is that of training on all images at once. If ``<1.0``,
+        more emphasis is put on the new samples.
 
     Returns
     -------
@@ -392,20 +382,11 @@ def imccf(
         Computer Vision (ICCV), 2013.
     """
     # number of images; number of channels, height and width
-    n_x, k, hz, wz = X.shape
+    _, k, hz, wz = X.shape
 
     # height and width of desired responses
     _, hy, wy = y.shape
     y_shape = (hy, wy)
-
-    # multiply the number of samples used to produce the auto and cross
-    # spectral energy matrices A and B by forgetting factor
-    n_ab *= f
-    # total number of samples
-    n = n_ab + n_x
-    # compute weighting factors
-    nu_ab = n_ab / n
-    nu_x = n_x / n
 
     # extended shape
     ext_h = hz + hy - 1
@@ -443,10 +424,13 @@ def imccf(
         # a sparse matrix times a vector is an array (older scipy stubs say it may be sparse)
         sXY = sXY + np.asarray(diag_fft_x.conj().T.dot(diag_fft_y))
 
-    # combine old and new auto and cross spectral energy matrices
-    sXY = nu_ab * A + nu_x * sXY
-    sXX = nu_ab * B + nu_x * sXX
     assert not isinstance(sXX, int) and not isinstance(sXY, int)  # X is not empty
+    # the energies are sums over the training images: add the old ones,
+    # discounted by the forgetting factor, to the new images' energies
+    sXY = sXY + f * A
+    # (a sum of sparse matrices is typed as the sparse base class; it is the
+    # same kind of matrix as the one mccf returns)
+    sXX = cast("dia_matrix", sXX + f * B)
     # solve ext_d independent k x k linear systems (with regularization)
     # to obtain desired extended multi-channel correlation filter
     fft_ext_f = spsolve(sXX + l * speye(sXX.shape[-1]), sXY)
