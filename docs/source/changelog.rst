@@ -123,8 +123,28 @@ CI tests Python 3.11 and 3.15, and runs ``mypy`` and ``ty`` (a second type check
 ``bool`` pixels and read masks through ``.pixels[0]`` (`#145`_): menpo is making ``BooleanImage`` a deprecated name
 for such an image (menpo/menpo#923). This works with menpo 0.13 before and after that change.
 
+**Faster Lucas-Kanade AAM fitting** (`#153`_). Each iteration does less work, and gives the same shapes (to about
+1e-11 of a pixel, rounding). Single-threaded, on a holistic AAM of LFPW at two scales, the milliseconds per iteration
+go from 5.2 to 2.3 for ``WibergInverseCompositional`` (the default), 7.9 to 2.4 for
+``SimultaneousInverseCompositional``, 5.2 to 3.1 for ``WibergForwardCompositional``, 4.4 to 2.3 for
+``ProjectOutForwardCompositional`` and 1.0 to 0.5 for ``ProjectOutInverseCompositional``, and by about a third for
+the alternating ones:
+
+- The Hessian with the appearance projected out (Wiberg, project-out forward) is ``J^T J - M^T G M`` with
+  ``M = A^+ J`` and the Gram matrix ``G = A^T A`` computed once: one product of the bases with the Jacobian, not two.
+  The simultaneous Hessian is built in blocks, as ``A^T A`` does not change, instead of the product of
+  ``[-A, J]`` with itself.
+- The Jacobian of the inverse compositional algorithms is linear in the appearance weights, so its product with the
+  bases is precomputed per component (Wiberg and simultaneous inverse compositional), a few MB per scale.
+- The interface warps into the template with a precomputed matrix of barycentric weights, computes the gradient and
+  the steepest descent images without building masked images or indexing through the sampling mask when there is
+  none, and takes the masked vector of an image in one step (``masked_vector``).
+
+``SimultaneousInverseCompositional`` describes itself as such (it said "Project-Out Inverse Compositional").
+
 Github Pull Requests
 ....................
+- `#153`_ Faster Lucas-Kanade AAM fitting, with the same results (@patricksnape)
 - `#150`_ The Lucas-Kanade interfaces are generic in their warp (@patricksnape)
 - `#145`_ Masks are menpo Images, not BooleanImages (@patricksnape)
 - `#144`_ Ship ``py.typed``, so that type checkers use the annotations (@patricksnape)
@@ -144,3 +164,4 @@ Github Pull Requests
 .. _#145: https://github.com/menpo/menpofit/pull/145
 .. _#142: https://github.com/menpo/menpofit/pull/142
 .. _#150: https://github.com/menpo/menpofit/pull/150
+.. _#153: https://github.com/menpo/menpofit/pull/153
