@@ -36,15 +36,27 @@ def _solve_all_map(
     m: int,
     n: int,
 ) -> tuple[NDArray[Any], NDArray[Any]]:
-    if n is not H.shape[0] - m:
+    return _solve_all_map_from_Je(H, J.T.dot(e), Ja_prior, c, Js_prior, p, m, n)
+
+
+def _solve_all_map_from_Je(
+    H: NDArray[Any],
+    Je: NDArray[Any],
+    Ja_prior: NDArray[Any],
+    c: NDArray[Any],
+    Js_prior: NDArray[Any],
+    p: NDArray[Any],
+    m: int,
+    n: int,
+) -> tuple[NDArray[Any], NDArray[Any]]:
+    # the MAP solution, given the Hessian and the projection J^T e of the residual on the Jacobian
+    if n != H.shape[0] - m:
         # Bidirectional Compositional case
         Js_prior = np.hstack((Js_prior, Js_prior))
         p = np.hstack((p, p))
-        # compute and return MAP solution
     J_prior = np.hstack((Ja_prior, Js_prior))
     H += np.diag(J_prior)
-    Je = J_prior * np.hstack((c, p)) + J.T.dot(e)
-    dq = -np.linalg.solve(H, Je)
+    dq = -np.linalg.solve(H, J_prior * np.hstack((c, p)) + Je)
     return dq[:m], dq[m:]
 
 
@@ -110,10 +122,30 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
             sampled = sampling
 
         sampling_mask[sampled] = 1
+        # the sampled pixels (of the template's true pixels), None for all of them
+        self._sampled = None if sampling_mask.all() else np.flatnonzero(sampling_mask)
+
+        # the template's mask, which the warped images and the appearance instances share: its true pixels (flat
+        # indices) and which of them are on its boundary, where gradient() sets the gradient to 0
+        mask = self._masked_template.mask.pixels[0]
+        self._mask_pixels = mask.copy()
+        self._true_flat = np.flatnonzero(mask)
+        from scipy.ndimage import binary_erosion
+
+        self._boundary_of_true = ~binary_erosion(mask)[mask]
 
         self.i_mask = np.nonzero(
             np.tile(sampling_mask[None, ...], (n_channels, 1)).flatten()
         )[0]
+        # the flat indices into the pixels of an image in the template's mask of its vector at i_mask (the
+        # channels one after the other, as as_vector gives them)
+        n_template_pixels = int(np.prod(self._mask_pixels.shape))
+        all_true_flat = (
+            np.arange(n_channels)[:, None] * n_template_pixels + self._true_flat[None]
+        ).ravel()
+        self._i_flat = all_true_flat[self.i_mask]
+        # where the template's true pixels are: what a warp maps to the input image
+        self._true_points = self._masked_template.mask.true_indices()
         self.dW_dp_mask = np.nonzero(
             np.tile(sampling_mask[None, ..., None], (2, 1, n_parameters))
         )
@@ -174,6 +206,31 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         dW_dp = np.rollaxis(self.transform.d_dp(self.true_indices), -1)
         return dW_dp[self.dW_dp_mask].reshape((dW_dp.shape[0], -1, dW_dp.shape[2]))
 
+    def masked_vector(self, image: Image) -> NDArray[Any]:
+        r"""
+        The vectorized image at the sampled pixels of the template's mask:
+        ``image.as_vector()[self.i_mask]``, in one step for an image in the
+        template's mask.
+
+        Parameters
+        ----------
+        image : `menpo.image.Image` or subclass
+            The image, a warped image or an appearance instance.
+
+        Returns
+        -------
+        vector : ``(n_channels * n_sampled_pixels,)`` `ndarray`
+            The sampled pixels of each channel, one channel after the other.
+        """
+        i_flat = getattr(self, "_i_flat", None)
+        if (
+            i_flat is not None
+            and isinstance(image, MaskedImage)
+            and np.array_equal(image.mask.pixels[0], self._mask_pixels)
+        ):
+            return image.pixels.reshape(-1)[i_flat]
+        return image.as_vector()[self.i_mask]
+
     def warp(self, image: Image) -> Image:
         r"""
         Warps an image into the template's mask.
@@ -188,6 +245,20 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         warped_image : `menpo.image.Image` or subclass
             The warped image.
         """
+        if image.n_dims == 2 and image.pixels.dtype != bool:
+            # as warp_to_mask does, without finding the template's true pixels each time (a piecewise affine warp
+            # caches where they are in its triangles, so this is one product with its target)
+            sampled = image.sample(
+                cast("Transform", self.transform).apply(self._true_points)
+            )
+            sampled[np.isnan(sampled)] = 0
+            mask = self._masked_template.mask
+            pixels = np.zeros((image.n_channels,) + mask.shape)
+            pixels.reshape(image.n_channels, -1)[:, self._true_flat] = sampled
+            warped = MaskedImage(pixels, copy=False, mask=mask)
+            if hasattr(image, "path"):
+                warped.path = image.path
+            return warped
         # the transform is a model-driven warp (a `Transform` at runtime)
         return image.warp_to_mask(
             self._masked_template.mask,
@@ -234,6 +305,15 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         gradient : ``(2, n_channels, n_pixels)`` `ndarray`
             The vectorized gradients of the image.
         """
+        if isinstance(image, MaskedImage) and np.array_equal(
+            image.mask.pixels[0], self._mask_pixels
+        ):
+            # in the template's mask: the gradient of the pixels, at the true pixels, 0 on the mask's boundary (as
+            # set_boundary_pixels gives), without building the masked images
+            g = fast_gradient(image.pixels)
+            g = g.reshape(g.shape[0], -1)[:, self._true_flat]
+            g[:, self._boundary_of_true] = 0
+            return g.reshape((2, image.n_channels, -1))
         nabla = fast_gradient(image)
         assert isinstance(nabla, MaskedImage)  # the gradient of a masked image
         nabla = nabla.set_boundary_pixels()
@@ -258,17 +338,17 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         steepest_descent_images : ``(n_channels * n_pixels, n_params)`` `ndarray`
             The computed steepest descent images.
         """
-        # reshape gradient
+        # the sampled pixels of the gradient
         # nabla: n_dims x n_channels x n_pixels
-        nabla = nabla[self.nabla_mask].reshape(nabla.shape[:2] + (-1,))
-        # compute steepest descent images
+        if self._sampled is not None:
+            nabla = nabla[:, :, self._sampled]
+        # compute steepest descent images, summing over the dimensions
         # nabla: n_dims x n_channels x n_pixels
         # warp_jacobian: n_dims x            x n_pixels x n_params
         # sdi:            n_channels x n_pixels x n_params
-        a = nabla[..., None] * dW_dp[:, None, ...]
-        sdi = np.zeros_like(a[0])
-        for d in a:
-            sdi += d
+        sdi = nabla[0][..., None] * dW_dp[0][None]
+        for d in range(1, len(nabla)):
+            sdi += nabla[d][..., None] * dW_dp[d][None]
         # reshape steepest descent images
         # sdi: (n_channels x n_pixels) x n_params
         return sdi.reshape((-1, sdi.shape[2]))
@@ -303,14 +383,19 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         params : ``(n_params, )`` `ndarray`
             The MAP solution.
         """
-        if p.shape[0] is not H.shape[0]:
+        return cls._map_solution(H, J.T.dot(e), J_prior, p)
+
+    @staticmethod
+    def _map_solution(
+        H: NDArray[Any], Je: NDArray[Any], J_prior: NDArray[Any], p: NDArray[Any]
+    ) -> NDArray[Any]:
+        # the MAP solution, given the Hessian and the projection J^T e of the residual on the Jacobian
+        if p.shape[0] != H.shape[0]:
             # Bidirectional Compositional case
             J_prior = np.hstack((J_prior, J_prior))
             p = np.hstack((p, p))
-        # compute and return MAP solution
         H += np.diag(J_prior)
-        Je = J_prior * p + J.T.dot(e)
-        return -np.linalg.solve(H, Je)
+        return -np.linalg.solve(H, J_prior * p + Je)
 
     @classmethod
     def solve_shape_ml(
@@ -843,13 +928,15 @@ class LucasKanade(object):
         self.A_m = self.A.T[self.interface.i_mask, :]
         # compute their pseudoinverse
         self.pinv_A_m = np.linalg.pinv(self.A_m)
+        # and their Gram matrix
+        self.G_m = self.A_m.T.dot(self.A_m)
 
         # grab appearance model mean
         a_bar = self.appearance_model.mean()
         assert isinstance(a_bar, Image)
         self.a_bar = a_bar
         # vectorize it and mask it
-        self.a_bar_m = self.a_bar.as_vector()[self.interface.i_mask]
+        self.a_bar_m = self.interface.masked_vector(self.a_bar)
 
         # compute warp jacobian
         self.dW_dp = self.interface.warp_jacobian()
@@ -863,6 +950,18 @@ class LucasKanade(object):
         # compute appearance model prior
         S = self.appearance_model.eigenvalues
         self.s2_inv_S = s2 / S
+
+    def _projected_out_hessian_and_Je(
+        self, J_m: NDArray[Any], e_m: NDArray[Any], M: NDArray[Any] | None = None
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
+        # J^T Q J and J^T Q e, with Q = I - A A^+: as A A^+ is the orthogonal projection onto the bases,
+        # J^T A A^+ x = (A^+ J)^T (A^T A) (A^+ x). M is A^+ J, if it is known
+        if M is None:
+            M = self.pinv_A_m.dot(J_m)
+        GM = self.G_m.dot(M)
+        H = J_m.T.dot(J_m) - M.T.dot(GM)
+        Je = J_m.T.dot(e_m) - GM.T.dot(self.pinv_A_m.dot(e_m))
+        return H, Je
 
     def _appearance_instance(self, weights: NDArray[Any]) -> Image:
         instance = self.appearance_model.instance(weights)
@@ -952,7 +1051,7 @@ class ProjectOut(LucasKanade):
         # warp image
         self.i = self.interface.warp(image)
         # vectorize it and mask it
-        i_m = self.i.as_vector()[self.interface.i_mask]
+        i_m = self.interface.masked_vector(self.i)
 
         # compute masked error
         self.e_m = i_m - self.a_bar_m
@@ -975,7 +1074,7 @@ class ProjectOut(LucasKanade):
             # warp image
             self.i = self.interface.warp(image)
             # vectorize it and mask it
-            i_m = self.i.as_vector()[self.interface.i_mask]
+            i_m = self.interface.masked_vector(self.i)
 
             # compute masked error
             self.e_m = i_m - self.a_bar_m
@@ -1011,17 +1110,14 @@ class ProjectOutForwardCompositional(ProjectOut):
         nabla_i = self.interface.gradient(self.i)
         # compute masked forward Jacobian
         J_m = self.interface.steepest_descent_images(nabla_i, self.dW_dp)
-        # project out appearance model from it
-        QJ_m = self.project_out(J_m)
-        # compute masked forward Hessian
-        JQJ_m = QJ_m.T.dot(J_m)
+        # the masked forward Hessian and residual with the appearance model projected out
+        JQJ_m, JQe_m = self._projected_out_hessian_and_Je(J_m, self.e_m)
         # solve for increments on the shape parameters
         if map_inference:
-            return self.interface.solve_shape_map(
-                JQJ_m, QJ_m, self.e_m, self.s2_inv_L, self.transform.as_vector()
+            return self.interface._map_solution(
+                JQJ_m, JQe_m, self.s2_inv_L, self.transform.as_vector()
             )
-        else:
-            return self.interface.solve_shape_ml(JQJ_m, QJ_m, self.e_m)
+        return -np.linalg.solve(JQJ_m, JQe_m)
 
     def _update_warp(self) -> None:
         # update warp based on forward composition
@@ -1069,6 +1165,48 @@ class ProjectOutInverseCompositional(ProjectOut):
 
     def __str__(self) -> str:
         return "Project-Out Inverse Compositional Algorithm"
+
+
+def _appearance_jacobian_products(
+    algorithm: LucasKanade, L: NDArray[Any]
+) -> tuple[NDArray[Any] | None, NDArray[Any] | None]:
+    r"""
+    The products ``L J_0`` and ``L J_k`` of a matrix with the Jacobian of an
+    inverse compositional algorithm, for ``L J(c) = L J_0 + sum_k c_k L J_k``.
+
+    The Jacobian of the inverse compositional algorithms is the steepest
+    descent images of the gradient of the appearance instance, which is the
+    mean plus the components weighted by ``c``: the gradient, the zeros on the
+    mask's boundary and the steepest descent images are all linear, so the
+    product of ``L`` (``m x n_pixels``) with the Jacobian is ``m x m x n``
+    numbers computed here once, instead of a product with ``n_pixels`` at every
+    iteration. ``(None, None)`` if the interface does not warp into the
+    template's mask (as the patch based ones do not), or the mean of the
+    appearance model is not in it.
+    """
+    interface = algorithm.interface
+    mean = algorithm.a_bar
+    true_flat = getattr(interface, "_true_flat", None)
+    if (
+        true_flat is None
+        or not isinstance(mean, MaskedImage)
+        or not np.array_equal(mean.mask.pixels[0], interface._mask_pixels)
+    ):
+        return None, None
+    J_0 = interface.steepest_descent_images(-interface.gradient(mean), algorithm.dW_dp)
+    LJ_0 = L.dot(J_0)
+    n_channels = mean.n_channels
+    LJ = np.empty((algorithm.m,) + LJ_0.shape)
+    for k, component in enumerate(algorithm.A):
+        # the component alone, zero outside the mask
+        pixels = np.zeros_like(mean.pixels)
+        pixels.reshape(n_channels, -1)[:, true_flat] = component.reshape(n_channels, -1)
+        image = MaskedImage(pixels, mask=mean.mask, copy=False)
+        J_k = interface.steepest_descent_images(
+            -interface.gradient(image), algorithm.dW_dp
+        )
+        LJ[k] = L.dot(J_k)
+    return LJ_0, LJ
 
 
 class Simultaneous(LucasKanade):
@@ -1139,13 +1277,13 @@ class Simultaneous(LucasKanade):
         # warp image
         self.i = self.interface.warp(image)
         # mask warped image
-        i_m = self.i.as_vector()[self.interface.i_mask]
+        i_m = self.interface.masked_vector(self.i)
 
         # initialize appearance parameters by projecting masked image
         # onto masked appearance model
         self.c = self.pinv_A_m.dot(i_m - self.a_bar_m)
         self.a = self._appearance_instance(self.c)
-        a_m = self.a.as_vector()[self.interface.i_mask]
+        a_m = self.interface.masked_vector(self.a)
         c_list = [self.c]
 
         # compute masked error
@@ -1164,7 +1302,7 @@ class Simultaneous(LucasKanade):
             # update appearance parameters
             self.c = self.c + dc
             self.a = self._appearance_instance(self.c)
-            a_m = self.a.as_vector()[self.interface.i_mask]
+            a_m = self.interface.masked_vector(self.a)
             c_list.append(self.c)
 
             # update warp
@@ -1176,7 +1314,7 @@ class Simultaneous(LucasKanade):
             # warp image
             self.i = self.interface.warp(image)
             # mask warped image
-            i_m = self.i.as_vector()[self.interface.i_mask]
+            i_m = self.interface.masked_vector(self.i)
 
             # compute masked error
             self.e_m = i_m - a_m
@@ -1202,27 +1340,33 @@ class Simultaneous(LucasKanade):
             gt_shape=gt_shape,
         )
 
+    def _A_m_T_J(self, J_m: NDArray[Any]) -> NDArray[Any]:
+        # A_m^T J, for the Jacobian J_m of the appearance instance of the weights self.c
+        return self.A_m.T.dot(J_m)
+
     def _solve(self, map_inference: bool) -> tuple[NDArray[Any], NDArray[Any]]:
         # compute masked Jacobian
         J_m = self._compute_jacobian()
-        # assemble masked simultaneous Jacobian
-        J_sim_m = np.hstack((-self.A_m, J_m))
-        # compute masked Hessian
-        H_sim_m = J_sim_m.T.dot(J_sim_m)
+        # the masked Hessian of the simultaneous Jacobian [-A_m, J_m], and its product with the residual, in
+        # blocks: A_m^T A_m (the Gram matrix of the bases) does not change, so only A_m^T J_m is computed
+        AJ = self._A_m_T_J(J_m)
+        H_sim_m = np.block([[self.G_m, -AJ], [-AJ.T, J_m.T.dot(J_m)]])
+        Je_sim_m = np.concatenate((-self.A_m.T.dot(self.e_m), J_m.T.dot(self.e_m)))
         # solve for increments on the appearance and shape parameters
         # simultaneously
         if map_inference:
-            return self.interface.solve_all_map(
+            return _solve_all_map_from_Je(
                 H_sim_m,
-                J_sim_m,
-                self.e_m,
+                Je_sim_m,
                 self.s2_inv_S,
                 self.c,
                 self.s2_inv_L,
                 self.transform.as_vector(),
+                self.m,
+                self.n,
             )
-        else:
-            return self.interface.solve_all_ml(H_sim_m, J_sim_m, self.e_m)
+        dq = -np.linalg.solve(H_sim_m, Je_sim_m)
+        return dq[: self.m], dq[self.m :]
 
 
 class SimultaneousForwardCompositional(Simultaneous):
@@ -1248,6 +1392,16 @@ class SimultaneousInverseCompositional(Simultaneous):
     r"""
     Simultaneous Inverse Compositional (SIC) Gauss-Newton algorithm.
     """
+
+    def _precompute(self) -> None:
+        super()._precompute()
+        self._AJ_0, self._AJ = _appearance_jacobian_products(self, self.A_m.T)
+
+    def _A_m_T_J(self, J_m: NDArray[Any]) -> NDArray[Any]:
+        if self._AJ is None:
+            return self.A_m.T.dot(J_m)
+        assert self._AJ_0 is not None  # computed with _AJ
+        return self._AJ_0 + np.tensordot(self.c, self._AJ, axes=1)
 
     def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped appearance model gradient
@@ -1337,13 +1491,13 @@ class Alternating(LucasKanade):
         # warp image
         self.i = self.interface.warp(image)
         # mask warped image
-        i_m = self.i.as_vector()[self.interface.i_mask]
+        i_m = self.interface.masked_vector(self.i)
 
         # initialize appearance parameters by projecting masked image
         # onto masked appearance model
         c = self.pinv_A_m.dot(i_m - self.a_bar_m)
         self.a = self._appearance_instance(c)
-        a_m = self.a.as_vector()[self.interface.i_mask]
+        a_m = self.interface.masked_vector(self.a)
         c_list = [c]
         Jdp = 0
 
@@ -1384,7 +1538,7 @@ class Alternating(LucasKanade):
             # update appearance parameters
             c = c + dc
             self.a = self._appearance_instance(c)
-            a_m = self.a.as_vector()[self.interface.i_mask]
+            a_m = self.interface.masked_vector(self.a)
             c_list.append(c)
 
             # update warp
@@ -1396,7 +1550,7 @@ class Alternating(LucasKanade):
             # warp image
             self.i = self.interface.warp(image)
             # mask warped image
-            i_m = self.i.as_vector()[self.interface.i_mask]
+            i_m = self.interface.masked_vector(self.i)
 
             # compute Jdp
             Jdp = J_m.dot(self.dp)
@@ -1532,13 +1686,13 @@ class ModifiedAlternating(Alternating):
         # warp image
         self.i = self.interface.warp(image)
         # mask warped image
-        i_m = self.i.as_vector()[self.interface.i_mask]
+        i_m = self.interface.masked_vector(self.i)
 
         # initialize appearance parameters by projecting masked image
         # onto masked appearance model
         c = self.pinv_A_m.dot(i_m - a_m)
         self.a = self._appearance_instance(c)
-        a_m = self.a.as_vector()[self.interface.i_mask]
+        a_m = self.interface.masked_vector(self.a)
         c_list.append(c)
 
         # compute masked error
@@ -1571,12 +1725,12 @@ class ModifiedAlternating(Alternating):
             # warp image
             self.i = self.interface.warp(image)
             # mask warped image
-            i_m = self.i.as_vector()[self.interface.i_mask]
+            i_m = self.interface.masked_vector(self.i)
 
             # update appearance parameters
             c = self.pinv_A_m.dot(i_m - self.a_bar_m)
             self.a = self._appearance_instance(c)
-            a_m = self.a.as_vector()[self.interface.i_mask]
+            a_m = self.interface.masked_vector(self.a)
             c_list.append(c)
 
             # compute masked error
@@ -1654,6 +1808,10 @@ class Wiberg(LucasKanade):
         # project-out appearance bases from a particular vector or matrix
         return J - self.A_m.dot(self.pinv_A_m.dot(J))
 
+    def _pinv_A_m_J(self, J_m: NDArray[Any], c: NDArray[Any]) -> NDArray[Any]:
+        # A^+ J, for the Jacobian J_m of the appearance instance of the weights c
+        return self.pinv_A_m.dot(J_m)
+
     def run(
         self,
         image: Image,
@@ -1716,13 +1874,13 @@ class Wiberg(LucasKanade):
         # warp image
         self.i = self.interface.warp(image)
         # mask warped image
-        i_m = self.i.as_vector()[self.interface.i_mask]
+        i_m = self.interface.masked_vector(self.i)
 
         # initialize appearance parameters by projecting masked image
         # onto masked appearance model
         c = self.pinv_A_m.dot(i_m - self.a_bar_m)
         self.a = self._appearance_instance(c)
-        a_m = self.a.as_vector()[self.interface.i_mask]
+        a_m = self.interface.masked_vector(self.a)
         c_list = [c]
 
         # compute masked error
@@ -1736,17 +1894,17 @@ class Wiberg(LucasKanade):
         while k < max_iters and eps > self.eps:
             # compute masked Jacobian
             J_m = self._compute_jacobian()
-            # project out appearance models
-            QJ_m = self.project_out(J_m)
-            # compute masked Hessian
-            JQJ_m = QJ_m.T.dot(J_m)
+            # the masked Hessian and residual with the appearance models projected out
+            JQJ_m, JQe_m = self._projected_out_hessian_and_Je(
+                J_m, e_m, self._pinv_A_m_J(J_m, c)
+            )
             # solve for increments on the shape parameters
             if map_inference:
-                self.dp = self.interface.solve_shape_map(
-                    JQJ_m, QJ_m, e_m, self.s2_inv_L, self.transform.as_vector()
+                self.dp = self.interface._map_solution(
+                    JQJ_m, JQe_m, self.s2_inv_L, self.transform.as_vector()
                 )
             else:
-                self.dp = self.interface.solve_shape_ml(JQJ_m, QJ_m, e_m)
+                self.dp = -np.linalg.solve(JQJ_m, JQe_m)
 
             # update warp
             s_k = self.transform.target.points
@@ -1757,13 +1915,13 @@ class Wiberg(LucasKanade):
             # warp image
             self.i = self.interface.warp(image)
             # mask warped image
-            i_m = self.i.as_vector()[self.interface.i_mask]
+            i_m = self.interface.masked_vector(self.i)
 
             # update appearance parameters
             dc = self.pinv_A_m.dot(i_m - a_m + J_m.dot(self.dp))
             c = c + dc
             self.a = self._appearance_instance(c)
-            a_m = self.a.as_vector()[self.interface.i_mask]
+            a_m = self.interface.masked_vector(self.a)
             c_list.append(c)
 
             # compute masked error
@@ -1814,6 +1972,16 @@ class WibergInverseCompositional(Wiberg):
     r"""
     Wiberg Inverse Compositional (WIC) Gauss-Newton algorithm.
     """
+
+    def _precompute(self) -> None:
+        super()._precompute()
+        self._P_0, self._P = _appearance_jacobian_products(self, self.pinv_A_m)
+
+    def _pinv_A_m_J(self, J_m: NDArray[Any], c: NDArray[Any]) -> NDArray[Any]:
+        if self._P is None:
+            return self.pinv_A_m.dot(J_m)
+        assert self._P_0 is not None  # computed with _P
+        return self._P_0 + np.tensordot(c, self._P, axes=1)
 
     def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped appearance model gradient
