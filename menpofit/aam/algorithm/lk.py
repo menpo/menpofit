@@ -1260,7 +1260,7 @@ class SimultaneousInverseCompositional(Simultaneous):
         self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
 
     def __str__(self) -> str:
-        return "Project-Out Inverse Compositional Algorithm"
+        return "Simultaneous Inverse Compositional Algorithm"
 
 
 class Alternating(LucasKanade):
