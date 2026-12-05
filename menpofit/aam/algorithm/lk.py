@@ -206,6 +206,19 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         dW_dp = np.rollaxis(self.transform.d_dp(self.true_indices), -1)
         return dW_dp[self.dW_dp_mask].reshape((dW_dp.shape[0], -1, dW_dp.shape[2]))
 
+    def jacobian_gram(self, J: NDArray[Any]) -> NDArray[Any]:
+        r"""
+        ``J^T J`` of steepest descent images ``J``.
+        """
+        return J.T.dot(J)
+
+    def left_product(self, L: NDArray[Any], J: NDArray[Any]) -> NDArray[Any]:
+        r"""
+        ``L J`` of a matrix ``L`` (``m x n_pixels``) and steepest descent images
+        ``J``.
+        """
+        return L.dot(J)
+
     def _appearance_component_image(
         self, mean: Image, component: NDArray[Any]
     ) -> Image | None:
@@ -810,6 +823,50 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
         nabla = np.concatenate(np.gradient(patches, axis=(1, 2), edge_order=1))
         return nabla.reshape((2,) + pixels.shape)
 
+    def _structure_of(
+        self, J: NDArray[Any]
+    ) -> tuple[NDArray[Any], NDArray[Any]] | None:
+        # the gradient (dims x parts x pixels of a part) and warp Jacobian (dims x parts x params) of steepest
+        # descent images this interface made last, if J is those
+        last = getattr(self, "_last_sdi", None)
+        if last is None or last[0] is not J:
+            return None
+        return last[1], last[2]
+
+    def jacobian_gram(self, J: NDArray[Any]) -> NDArray[Any]:
+        r"""
+        ``J^T J`` of steepest descent images ``J``. For those this interface
+        made, from their gradient: the warp Jacobian is the same for every pixel
+        of a patch, so ``J^T J`` is
+        ``sum_{part, d, e} (sum_pixel g_d g_e) dW_d[part]^T dW_e[part]``.
+        """
+        structure = self._structure_of(J)
+        if structure is None:
+            return J.T.dot(J)
+        G, dW_dp = structure
+        S = np.einsum("djq,ejq->dej", G, G)
+        H = np.zeros((dW_dp.shape[2], dW_dp.shape[2]))
+        for d in range(len(G)):
+            for e in range(len(G)):
+                H += (dW_dp[d] * S[d, e][:, None]).T.dot(dW_dp[e])
+        return H
+
+    def left_product(self, L: NDArray[Any], J: NDArray[Any]) -> NDArray[Any]:
+        r"""
+        ``L J`` of a matrix ``L`` (``m x n_pixels``) and steepest descent images
+        ``J``. For those this interface made, from their gradient:
+        ``sum_{part, d} (sum_pixel L g_d) dW_d[part]``, a product per part.
+        """
+        structure = self._structure_of(J)
+        if structure is None or not L.flags["C_CONTIGUOUS"]:
+            return L.dot(J)
+        G, dW_dp = structure
+        n_dims, n_parts, n_params = dW_dp.shape
+        L_parts = L.reshape(L.shape[0], n_parts, -1)
+        # C[part, i, d] = sum_pixel L[i, (part, pixel)] G[d, part, pixel]
+        C = np.matmul(L_parts.transpose(1, 0, 2), G.transpose(1, 2, 0))
+        return np.tensordot(C, dW_dp, axes=([0, 2], [1, 0]))
+
     def _appearance_component_image(
         self, mean: Image, component: NDArray[Any]
     ) -> Image | None:
@@ -875,7 +932,15 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
 
         # reshape steepest descent images
         # sdi: (parts x offsets x ch x w x h) x params
-        return sdi.reshape((-1, sdi.shape[-1]))
+        J = sdi.reshape((-1, sdi.shape[-1]))
+        if self._all_sampled:
+            # the gradient these are made of, for the products of jacobian_gram and left_product
+            self._last_sdi = (
+                J,
+                nabla.reshape(dW_dp.shape[0], dW_dp.shape[1], -1),
+                dW_dp,
+            )
+        return J
 
 
 class LucasKanadePatchInterface(LucasKanadePatchBaseInterface):
@@ -993,6 +1058,8 @@ class LucasKanade(object):
         self.pinv_A_m = np.linalg.pinv(self.A_m)
         # and their Gram matrix
         self.G_m = self.A_m.T.dot(self.A_m)
+        # and their transpose, contiguous (for the products with the steepest descent images)
+        self.A_m_T = np.ascontiguousarray(self.A_m.T)
 
         # grab appearance model mean
         a_bar = self.appearance_model.mean()
@@ -1021,9 +1088,9 @@ class LucasKanade(object):
         # J^T Q J and J^T Q e, with Q = I - A A^+: as A A^+ is the orthogonal projection onto the bases,
         # J^T A A^+ x = (A^+ J)^T (A^T A) (A^+ x). M is A^+ J, if it is known
         if M is None:
-            M = self.pinv_A_m.dot(J_m)
+            M = self.interface.left_product(self.pinv_A_m, J_m)
         GM = self.G_m.dot(M)
-        H = J_m.T.dot(J_m) - M.T.dot(GM)
+        H = self.interface.jacobian_gram(J_m) - M.T.dot(GM)
         Je = J_m.T.dot(e_m) - GM.T.dot(self.pinv_A_m.dot(e_m))
         return H, Je
 
@@ -1409,7 +1476,7 @@ class Simultaneous(LucasKanade):
 
     def _A_m_T_J(self, J_m: NDArray[Any]) -> NDArray[Any]:
         # A_m^T J, for the Jacobian J_m of the appearance instance of the weights self.c
-        return self.A_m.T.dot(J_m)
+        return self.interface.left_product(self.A_m_T, J_m)
 
     def _solve(self, map_inference: bool) -> tuple[NDArray[Any], NDArray[Any]]:
         # compute masked Jacobian
@@ -1417,7 +1484,9 @@ class Simultaneous(LucasKanade):
         # the masked Hessian of the simultaneous Jacobian [-A_m, J_m], and its product with the residual, in
         # blocks: A_m^T A_m (the Gram matrix of the bases) does not change, so only A_m^T J_m is computed
         AJ = self._A_m_T_J(J_m)
-        H_sim_m = np.block([[self.G_m, -AJ], [-AJ.T, J_m.T.dot(J_m)]])
+        H_sim_m = np.block(
+            [[self.G_m, -AJ], [-AJ.T, self.interface.jacobian_gram(J_m)]]
+        )
         Je_sim_m = np.concatenate((-self.A_m.T.dot(self.e_m), J_m.T.dot(self.e_m)))
         # solve for increments on the appearance and shape parameters
         # simultaneously
@@ -1468,7 +1537,7 @@ class SimultaneousInverseCompositional(Simultaneous):
 
     def _A_m_T_J(self, J_m: NDArray[Any]) -> NDArray[Any]:
         if self._AJ is None:
-            return self.A_m.T.dot(J_m)
+            return self.interface.left_product(self.A_m_T, J_m)
         assert self._AJ_0 is not None  # computed with _AJ
         return self._AJ_0 + np.tensordot(self.c, self._AJ, axes=1)
 
@@ -1589,7 +1658,7 @@ class Alternating(LucasKanade):
             # compute masked Jacobian
             J_m = self._compute_jacobian()
             # compute masked Hessian
-            H_m = J_m.T.dot(J_m)
+            H_m = self.interface.jacobian_gram(J_m)
             # solve for increments on the shape parameters
             if map_inference:
                 self.dp = self.interface.solve_shape_map(
@@ -1778,7 +1847,7 @@ class ModifiedAlternating(Alternating):
             # compute masked Jacobian
             J_m = self._compute_jacobian()
             # compute masked Hessian
-            H_m = J_m.T.dot(J_m)
+            H_m = self.interface.jacobian_gram(J_m)
             # solve for increments on the shape parameters
             if map_inference:
                 self.dp = self.interface.solve_shape_map(
@@ -1883,7 +1952,7 @@ class Wiberg(LucasKanade):
 
     def _pinv_A_m_J(self, J_m: NDArray[Any], c: NDArray[Any]) -> NDArray[Any]:
         # A^+ J, for the Jacobian J_m of the appearance instance of the weights c
-        return self.pinv_A_m.dot(J_m)
+        return self.interface.left_product(self.pinv_A_m, J_m)
 
     def run(
         self,
@@ -2054,7 +2123,7 @@ class WibergInverseCompositional(Wiberg):
 
     def _pinv_A_m_J(self, J_m: NDArray[Any], c: NDArray[Any]) -> NDArray[Any]:
         if self._P is None:
-            return self.pinv_A_m.dot(J_m)
+            return self.interface.left_product(self.pinv_A_m, J_m)
         assert self._P_0 is not None  # computed with _P
         return self._P_0 + np.tensordot(c, self._P, axes=1)
 
