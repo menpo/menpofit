@@ -107,6 +107,23 @@ class ATMLucasKanadeLinearInterface(
     `menpofit.atm.LinearATM` and `menpofit.atm.LinearMaskedATM`.
     """
 
+    def compose_warp(self, dp: NDArray[Any], inverse: bool) -> None:
+        r"""
+        Updates the parameters additively: a linear ATM's shape model gives the
+        dense points of the warp directly, so there is no warp to compose with.
+
+        Parameters
+        ----------
+        dp : ``(n_params,)`` `ndarray`
+            The increment of the parameters.
+        inverse : `bool`
+            Whether the increment is of an inverse compositional algorithm,
+            whose parameters move by ``-dp``.
+        """
+        self.transform._from_vector_inplace(
+            self.transform.as_vector() + (-dp if inverse else dp)
+        )
+
     def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters
         self,
         image: Image,
@@ -423,7 +440,7 @@ class ForwardCompositional(Compositional):
 
     def _update_warp(self) -> None:
         # update warp based on forward composition
-        self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
+        self.interface.compose_warp(self.dp, inverse=False)
 
     def __str__(self) -> str:
         return "Forward Compositional Algorithm"
@@ -463,7 +480,7 @@ class InverseCompositional(Compositional):
 
     def _update_warp(self) -> None:
         # update warp based on inverse composition
-        self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
+        self.interface.compose_warp(self.dp, inverse=True)
 
     def __str__(self) -> str:
         return "Inverse Compositional Algorithm"
