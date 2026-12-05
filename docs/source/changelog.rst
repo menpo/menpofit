@@ -142,8 +142,20 @@ the alternating ones:
 
 ``SimultaneousInverseCompositional`` describes itself as such (it said "Project-Out Inverse Compositional").
 
+**MAP inference works** (`#154`_). ``fit_from_shape(..., map_inference=True)`` of the Lucas-Kanade AAM and ATM
+fitters left the face: the shape prior pulled the global (similarity) parameters, which place the shape in the image,
+towards zero, and for the inverse compositional algorithms it was on the parameters before the update instead of
+after it (p - dp), so it pushed them away from the mean. The alternating algorithms raised a ``ValueError``
+(a transposed basis), and the project-out inverse compositional and ATM inverse compositional algorithms added the
+prior to their precomputed Hessian at every iteration, so a fit depended on the fits before it. Now there is no prior
+on the global parameters (as the CLMs have), and MAP is better than ML for every algorithm: on LFPW (a holistic AAM
+of 300 images, 40 test images, 20 iterations) the mean error of ``WibergInverseCompositional`` goes from 0.0321 (ML)
+to 0.0304, ``SimultaneousInverseCompositional`` from 0.0321 to 0.0272 and ``ProjectOutInverseCompositional`` from
+0.0797 to 0.0492 (the old MAP gave 7.2 for Wiberg and 5.9 for project-out).
+
 Github Pull Requests
 ....................
+- `#154`_ Fix MAP inference of the Lucas-Kanade AAM and ATM fitters (@patricksnape)
 - `#153`_ Faster Lucas-Kanade AAM fitting, with the same results (@patricksnape)
 - `#150`_ The Lucas-Kanade interfaces are generic in their warp (@patricksnape)
 - `#145`_ Masks are menpo Images, not BooleanImages (@patricksnape)
@@ -165,3 +177,4 @@ Github Pull Requests
 .. _#142: https://github.com/menpo/menpofit/pull/142
 .. _#150: https://github.com/menpo/menpofit/pull/150
 .. _#153: https://github.com/menpo/menpofit/pull/153
+.. _#154: https://github.com/menpo/menpofit/pull/154
