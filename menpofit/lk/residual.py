@@ -821,33 +821,25 @@ class GradientImages(Residual):
         """
         # the forward additive algorithm is linearised in the template frame
         image, dW_dp = self._in_template_frame(image, dW_dp, forward)
-        n_dims = image.n_dims
-        n_channels = image.n_channels
 
-        # compute regularised gradient
-        grad = self._regularise_gradients(self.gradient(image))
-
-        # compute gradient
-        # second_grad:  dims x dims x ch x pixels
-        second_grad = self.gradient(grad)
-        second_grad = (
-            second_grad.masked_pixels()
-            .flatten()
-            .reshape((n_dims, n_dims, n_channels) + second_grad.shape)
+        # the features are psi = g / (|g| + m), with g the gradient and m the
+        # median of |g|; their derivative is taken directly. psi is not a
+        # gradient field, so d_y psi_x != d_x psi_y
+        # d_psi:  dims x dims x ch x h x w  (derivative axis first)
+        psi = self._regularise_gradients(self.gradient(image))
+        d_psi = self.gradient(psi).pixels
+        d_psi = d_psi.reshape(
+            (image.n_dims, image.n_dims, image.n_channels) + image.shape
         )
 
-        # Fix crossed derivatives: dydx = dxdy
-        second_grad[1, 0, ...] = second_grad[0, 1, ...]
-
         # compute steepest descent images
-        # gradient: dims x dims x ch x (h x w)
-        # dw_dp:    dims x           x (h x w) x params
-        # sdi:             dims x ch x (h x w) x params
-        a = second_grad[..., None] * dW_dp[:, None, None, ...]
-        sdi = a.sum(axis=0)
+        # d_psi:  dims x dims x ch x h x w
+        # dw_dp:  dims x             h x w x params
+        # sdi:           dims x ch x h x w x params
+        sdi = np.einsum("dkc...,d...p->kc...p", d_psi, dW_dp)
 
         # reshape steepest descent images
-        # sdi: (ch x pixels) x params
+        # sdi: (dims x ch x pixels) x params
         sdi = sdi.reshape((-1, sdi.shape[-1]))
 
         return sdi, sdi
@@ -1004,56 +996,24 @@ class GradientCorrelation(Residual):
         """
         # the forward additive algorithm is linearised in the template frame
         image, dW_dp = self._in_template_frame(image, dW_dp, forward)
-        n_dims = image.n_dims
-        n_channels = image.n_channels
 
-        # compute gradient
-        # grad:  dims x ch x pixels
-        grad = self.gradient(image)
-        grad2 = grad.as_vector().reshape((n_dims, n_channels) + grad.shape)
-
-        # compute IGOs (remember axis 0 is y, axis 1 is x)
-        # grad:    dims x ch x pixels
-        # phi:            ch x pixels
-        # cos_phi:        ch x pixels
-        # sin_phi:        ch x pixels
-        phi = np.angle(grad2[1, ...] + 1j * grad2[0, ...])
-        cos_phi = np.cos(phi)
-        sin_phi = np.sin(phi)
-
-        # concatenate sin and cos terms so that we can take the second
-        # derivatives correctly. sin(phi) = y and cos(phi) = x which is the
-        # correct ordering when multiplying against the warp Jacobian
-        # cos_phi:         ch  x pixels
-        # sin_phi:         ch  x pixels
-        # grad:    (dims x ch) x pixels
-        grad.from_vector_inplace(
-            np.concatenate((sin_phi[None, ...], cos_phi[None, ...]), axis=0).ravel()
-        )
-
-        # compute IGOs gradient
-        # second_grad:  dims x dims x ch x pixels
-        second_grad = self.gradient(grad)
-        second_grad = (
-            second_grad.masked_pixels()
-            .flatten()
-            .reshape((n_dims, n_dims, n_channels) + second_grad.shape)
-        )
-
-        # Fix crossed derivatives: dydx = dxdy
-        second_grad[1, 0, ...] = second_grad[0, 1, ...]
-
-        # complete full IGOs gradient computation
-        # second_grad:  dims x dims x ch x pixels
-        second_grad[1, ...] = -sin_phi[None, ...] * second_grad[1, ...]
-        second_grad[0, ...] = cos_phi[None, ...] * second_grad[0, ...]
+        # the orientation phi of the gradient has the derivative
+        # d phi = cos(phi) d sin(phi) - sin(phi) d cos(phi)
+        # cos_phi, sin_phi:  ch x h x w
+        # d_sin, d_cos:      dims x ch x h x w  (derivative axis first)
+        # d_phi:             dims x ch x h x w
+        cos_phi, sin_phi = self._orientations(image)
+        unit = image.copy()
+        unit.pixels = np.concatenate((sin_phi, cos_phi), axis=0)
+        d_unit = self.gradient(unit).pixels
+        d_unit = d_unit.reshape((image.n_dims, 2) + sin_phi.shape)
+        d_phi = cos_phi * d_unit[:, 0] - sin_phi * d_unit[:, 1]
 
         # compute steepest descent images
-        # gradient: dims x dims x ch x pixels
-        # dw_dp:    dims x           x pixels x params
-        # sdi:                    ch x pixels x params
-        aux = second_grad[..., None] * dW_dp[None, :, None, ...]
-        sdi = aux.reshape(((-1,) + aux.shape[2:])).sum(axis=0)
+        # d_phi:  dims x ch x h x w
+        # dw_dp:  dims x      h x w x params
+        # sdi:           ch x h x w x params
+        sdi = np.einsum("dc...,d...p->c...p", d_phi, dW_dp)
 
         # reshape steepest descent images
         # sdi: (ch x pixels) x params
