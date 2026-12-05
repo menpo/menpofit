@@ -166,7 +166,7 @@ class ForwardAdditive(LucasKanade):
 
             # compute steepest descent parameter updates.
             sd_dp = self.residual.steepest_descent_update(
-                filtered_J, IWxp, self.template
+                filtered_J, IWxp, self.template, inverse=False
             )
 
             # compute gradient descent parameter updates
@@ -310,7 +310,7 @@ class ForwardCompositional(LucasKanade):
 
             # compute steepest descent parameter updates.
             sd_dp = self.residual.steepest_descent_update(
-                filtered_J, IWxp, self.template
+                filtered_J, IWxp, self.template, inverse=False
             )
 
             # compute gradient descent parameter updates
@@ -450,7 +450,7 @@ class InverseCompositional(LucasKanade):
 
             # compute steepest descent parameter updates.
             sd_dp = self.residual.steepest_descent_update(
-                self.filtered_J, IWxp, self.template
+                self.filtered_J, IWxp, self.template, inverse=True
             )
 
             # compute gradient descent parameter updates
