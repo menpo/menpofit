@@ -126,7 +126,7 @@ class Residual(object):
 
     @abc.abstractmethod
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self, sdi: NDArray[Any], image: Image, template: Image, *, inverse: bool
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -144,6 +144,10 @@ class Residual(object):
             Either the warped image or the template (depending on the framework)
         template : `menpo.image.Image`
             Either the warped image or the template (depending on the framework)
+        inverse : `bool`
+            ``True`` if `sdi` are the steepest descent images of the template
+            (inverse compositional), ``False`` if they are those of the image
+            (forward additive and forward compositional).
 
         Returns
         -------
@@ -285,7 +289,7 @@ class SSD(Residual):
         return H
 
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self, sdi: NDArray[Any], image: Image, template: Image, *, inverse: bool
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -303,6 +307,10 @@ class SSD(Residual):
             Either the warped image or the template (depending on the framework)
         template : `menpo.image.Image`
             Either the warped image or the template (depending on the framework)
+        inverse : `bool`
+            ``True`` if `sdi` are the steepest descent images of the template
+            (inverse compositional), ``False`` if they are those of the image
+            (forward additive and forward compositional).
 
         Returns
         -------
@@ -456,7 +464,7 @@ class FourierSSD(Residual):
         return H
 
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self, sdi: NDArray[Any], image: Image, template: Image, *, inverse: bool
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -474,6 +482,10 @@ class FourierSSD(Residual):
             Either the warped image or the template (depending on the framework)
         template : `menpo.image.Image`
             Either the warped image or the template (depending on the framework)
+        inverse : `bool`
+            ``True`` if `sdi` are the steepest descent images of the template
+            (inverse compositional), ``False`` if they are those of the image
+            (forward additive and forward compositional).
 
         Returns
         -------
@@ -571,19 +583,27 @@ class ECC(Residual):
         VT_dW_dp : ``(N, n_params)`` `ndarray`
             The steepest descent images
         """
-        # normalize image
-        norm_image = self._normalise_images(image)
-
-        # compute gradient
+        # compute the gradient of the normalised image
         # gradient:  dims x ch x pixels
-        grad = self.gradient(norm_image, forward=forward)
-        grad = grad.as_vector().reshape((image.n_dims, image.n_channels) + grad.shape)
+        if forward:
+            # the error compares the normalised warped image, so the gradient of
+            # the image is divided by the norm of the zero-mean warped region
+            # (the mean is a constant and does not change the gradient)
+            template, transform = forward
+            IWxp = image.warp_to_mask(template.mask, transform, warp_landmarks=False)
+            w = IWxp.as_vector()
+            grad = self.gradient(image, forward=forward)
+            grad_pixels = grad.as_vector() / np.linalg.norm(w - w.mean())
+        else:
+            grad = self.gradient(self._normalise_images(image))
+            grad_pixels = grad.as_vector()
+        grad_pixels = grad_pixels.reshape((image.n_dims, image.n_channels) + grad.shape)
 
         # compute steepest descent images
         # gradient: dims x ch x pixels
         # dw_dp:    dims x    x pixels x params
         # sdi:             ch x pixels x params
-        a = grad[..., None] * dW_dp[:, None, ...]
+        a = grad_pixels[..., None] * dW_dp[:, None, ...]
         sdi = a.sum(axis=0)
 
         # reshape steepest descent images
@@ -629,15 +649,20 @@ class ECC(Residual):
         return H
 
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self, sdi: NDArray[Any], image: Image, template: Image, *, inverse: bool
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
 
-        These are defined, for the forward additive algorithm, as:
-
-        .. math::
-            \sum_x [ \nabla I \frac{\partial W}{\partial p} ]^T [ T(x) - I(W(x;p)) ]
+        With the zero-mean, unit-norm warped image :math:`w` and template
+        :math:`t`, the steepest descent images :math:`G` and
+        :math:`P = G H^{-1} G^T`, the update maximises the linearised correlation
+        coefficient (Evangelidis and Psarakis, eq. 21-22). In the forward
+        algorithms the image is linearised and the returned
+        :math:`G^T (w - \lambda t)` gives :math:`\Delta p = H^{-1} G^T
+        (\lambda t - w)` with :math:`\lambda = \frac{\|w\|^2 - w^T P w}{t^T w
+        - t^T P w}` (eq. 23 when the denominator is not positive). In the inverse algorithm the template is linearised and
+        the returned :math:`G^T (\lambda w - t)` is the template's update.
 
         Parameters
         ----------
@@ -647,6 +672,10 @@ class ECC(Residual):
             Either the warped image or the template (depending on the framework)
         template : `menpo.image.Image`
             Either the warped image or the template (depending on the framework)
+        inverse : `bool`
+            ``True`` if `sdi` are the steepest descent images of the template
+            (inverse compositional), ``False`` if they are those of the image
+            (forward additive and forward compositional).
 
         Returns
         -------
@@ -682,7 +711,13 @@ class ECC(Residual):
             l2 = -den / den3
             l = np.maximum(l1, l2)
 
-        self._error_img = l * self._normalised_IWxp - self._normalised_template
+        if inverse:
+            # the template is linearised: dp = H^-1 G^T (l w - t)
+            self._error_img = l * self._normalised_IWxp - self._normalised_template
+        else:
+            # the image is linearised: dp = H^-1 G^T (l t - w), and the
+            # forward algorithms apply dp = -H^-1 G^T e
+            self._error_img = self._normalised_IWxp - l * self._normalised_template
 
         return sdi.T.dot(self._error_img)
 
@@ -828,7 +863,7 @@ class GradientImages(Residual):
         return H
 
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self, sdi: NDArray[Any], image: Image, template: Image, *, inverse: bool
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -846,6 +881,10 @@ class GradientImages(Residual):
             Either the warped image or the template (depending on the framework)
         template : `menpo.image.Image`
             Either the warped image or the template (depending on the framework)
+        inverse : `bool`
+            ``True`` if `sdi` are the steepest descent images of the template
+            (inverse compositional), ``False`` if they are those of the image
+            (forward additive and forward compositional).
 
         Returns
         -------
@@ -1031,7 +1070,7 @@ class GradientCorrelation(Residual):
         return H
 
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self, sdi: NDArray[Any], image: Image, template: Image, *, inverse: bool
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -1049,6 +1088,10 @@ class GradientCorrelation(Residual):
             Either the warped image or the template (depending on the framework)
         template : `menpo.image.Image`
             Either the warped image or the template (depending on the framework)
+        inverse : `bool`
+            ``True`` if `sdi` are the steepest descent images of the template
+            (inverse compositional), ``False`` if they are those of the image
+            (forward additive and forward compositional).
 
         Returns
         -------
