@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from menpofit.math import OptimalLinearRegression, PCRRegression
+from menpofit.math.regression import _n_components
 
 
 def regression_data():
@@ -24,8 +25,9 @@ def known_spectrum(singular_values, n_samples=50, n_dims=3):
 
 @pytest.mark.parametrize(
     "variance, k",
-    # explained variances (s^2) of 4, 3, 2, 1: 16/30, 25/30, 29/30, 1
-    [(0.1, 1), (0.5, 1), (0.6, 2), (25 / 30, 2), (0.9, 3), (0.99, 4), (1.0, 4)],
+    # explained variances (s^2) of 4, 3, 2, 1: 16/30, 25/30, 29/30, 1 (the thresholds
+    # lie strictly between them)
+    [(0.1, 1), (0.5, 1), (0.6, 2), (0.85, 3), (0.9, 3), (0.99, 4), (1.0, 4)],
 )
 def test_principal_component_regression_keeps_the_explained_variance(variance, k):
     X, Y = known_spectrum(np.array([4.0, 3.0, 2.0, 1.0]))
@@ -38,6 +40,17 @@ def test_principal_component_regression_keeps_the_explained_variance(variance, k
     expected = np.linalg.pinv(X_k).dot(Y)
     np.testing.assert_allclose(regression.R, expected, atol=1e-12)
     np.testing.assert_allclose(regression.predict(X), X.dot(expected), atol=1e-12)
+
+
+def test_a_threshold_reached_up_to_round_off_counts_as_reached():
+    # (0.3 + 0.3) / 0.8 rounds to 0.7499999999999999: a threshold of 0.75 is reached by two
+    # components
+    assert _n_components(np.array([0.3, 0.3, 0.2]), 0.75) == 2
+    # a threshold exactly on a cumulative fraction of a computed spectrum (25/30)
+    X, Y = known_spectrum(np.array([4.0, 3.0, 2.0, 1.0]))
+    regression = PCRRegression(variance=25 / 30, bias=False)
+    regression.train(X, Y)
+    assert regression.V.shape[0] == 2
 
 
 @pytest.mark.parametrize("variance", [0.5, 0.9, None])
