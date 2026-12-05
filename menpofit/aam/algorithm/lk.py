@@ -5,6 +5,7 @@ from typing import Any, Generic, cast, TYPE_CHECKING
 import numpy as np
 
 from menpo.image import Image, MaskedImage
+from menpo.shape import PointCloud
 from menpo.feature import gradient as fast_gradient, no_op
 
 from menpofit.differentiable import WarpT
@@ -14,11 +15,13 @@ from ..result import AAMAlgorithmResult
 if TYPE_CHECKING:
     from collections.abc import Callable
     from menpo.model.pca import PCAModel
-    from menpo.shape.pointcloud import PointCloud
     from menpo.transform.base import Transform
     from menpofit.differentiable import ParametricWarp
     from menpofit.modelinstance import OrthoPDM
-    from menpofit.transform.modeldriven import LinearOrthoMDTransform
+    from menpofit.transform.modeldriven import (
+        LinearOrthoMDTransform,
+        ModelDrivenTransform,
+    )
     from numpy.typing import NDArray
 
     # a sampling mask: the sub-sampling step, an explicit mask, or no sub-sampling
@@ -205,6 +208,25 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         """
         dW_dp = np.rollaxis(self.transform.d_dp(self.true_indices), -1)
         return dW_dp[self.dW_dp_mask].reshape((dW_dp.shape[0], -1, dW_dp.shape[2]))
+
+    def compose_warp(self, dp: NDArray[Any], inverse: bool) -> None:
+        r"""
+        Composes the warp with the increment, or with its inverse, to first
+        order: the increment's warp is that of the shape model about its rest
+        shape, where the algorithms linearise the warp (see
+        :meth:`menpofit.transform.ModelDrivenTransform.compose_after_from_vector_inplace`).
+
+        Parameters
+        ----------
+        dp : ``(n_params,)`` `ndarray`
+            The increment of the parameters.
+        inverse : `bool`
+            Whether to compose with the inverse of the increment's warp (the
+            inverse compositional algorithms).
+        """
+        cast("ModelDrivenTransform", self.transform).compose_after_from_vector_inplace(
+            -dp if inverse else dp
+        )
 
     def jacobian_gram(self, J: NDArray[Any]) -> NDArray[Any]:
         r"""
@@ -628,6 +650,23 @@ class LucasKanadeLinearInterface(
     `menpofit.aam.LinearAAM` and `menpofit.aam.LinearMaskedAAM`.
     """
 
+    def compose_warp(self, dp: NDArray[Any], inverse: bool) -> None:
+        r"""
+        Updates the parameters additively: a linear AAM's shape model gives the
+        dense points of the warp directly, so there is no warp to compose with.
+
+        Parameters
+        ----------
+        dp : ``(n_params,)`` `ndarray`
+            The increment of the parameters.
+        inverse : `bool`
+            Whether the increment is of an inverse compositional algorithm,
+            whose parameters move by ``-dp``.
+        """
+        self.transform._from_vector_inplace(
+            self.transform.as_vector() + (-dp if inverse else dp)
+        )
+
     def algorithm_result(
         self,
         image: Image,
@@ -722,6 +761,9 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
         super(LucasKanadePatchBaseInterface, self).__init__(
             transform, template, sampling=sampling
         )
+        # the shape model's Jacobian at rest (the transform is built at rest), where the algorithms linearise
+        # the landmarks: (n_points, n_params, n_dims)
+        self._rest_d_dp = self.transform.d_dp(None)
 
     def _build_sampling_mask(self, sampling: Sampling) -> None:
         # the patch sampling is always a boolean patch-shaped mask
@@ -753,6 +795,29 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
         :type: ``(n_dims, n_pixels, n_params)`` `ndarray`
         """
         return np.rollaxis(self.transform.d_dp(None), -1)
+
+    def compose_warp(self, dp: NDArray[Any], inverse: bool) -> None:
+        r"""
+        Composes the landmarks with the increment, or with its inverse, to
+        first order. The patches are sampled about the landmarks in the image's
+        frame, so the algorithms linearise the landmarks' displacement as the
+        shape model's Jacobian at rest times the increment: the landmarks move
+        by that, and the shape model is fitted to them.
+
+        Parameters
+        ----------
+        dp : ``(n_params,)`` `ndarray`
+            The increment of the parameters.
+        inverse : `bool`
+            Whether to compose with the inverse of the increment (the inverse
+            compositional algorithms).
+        """
+        displacement = np.einsum(
+            "ipk, p -> ik", self._rest_d_dp, -dp if inverse else dp
+        )
+        self.transform.set_target(
+            PointCloud(self.transform.target.points + displacement)
+        )
 
     def warp(self, image: Image) -> Image:
         r"""
@@ -1262,7 +1327,7 @@ class ProjectOutForwardCompositional(ProjectOut):
 
     def _update_warp(self) -> None:
         # update warp based on forward composition
-        self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
+        self.interface.compose_warp(self.dp, inverse=False)
 
     def __str__(self) -> str:
         return "Project-Out Forward Compositional Algorithm"
@@ -1304,7 +1369,7 @@ class ProjectOutInverseCompositional(ProjectOut):
 
     def _update_warp(self) -> None:
         # update warp based on inverse composition
-        self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
+        self.interface.compose_warp(self.dp, inverse=True)
 
     def __str__(self) -> str:
         return "Project-Out Inverse Compositional Algorithm"
@@ -1519,7 +1584,7 @@ class SimultaneousForwardCompositional(Simultaneous):
 
     def _update_warp(self) -> None:
         # update warp based on forward composition
-        self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
+        self.interface.compose_warp(self.dp, inverse=False)
 
     def __str__(self) -> str:
         return "Simultaneous Forward Compositional Algorithm"
@@ -1550,7 +1615,7 @@ class SimultaneousInverseCompositional(Simultaneous):
 
     def _update_warp(self) -> None:
         # update warp based on inverse composition
-        self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
+        self.interface.compose_warp(self.dp, inverse=True)
 
     def __str__(self) -> str:
         return "Simultaneous Inverse Compositional Algorithm"
@@ -1732,7 +1797,7 @@ class AlternatingForwardCompositional(Alternating):
 
     def _update_warp(self) -> None:
         # update warp based on forward composition
-        self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
+        self.interface.compose_warp(self.dp, inverse=False)
 
     def __str__(self) -> str:
         return "Alternating Forward Compositional Algorithm"
@@ -1753,7 +1818,7 @@ class AlternatingInverseCompositional(Alternating):
 
     def _update_warp(self) -> None:
         # update warp based on inverse composition
-        self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
+        self.interface.compose_warp(self.dp, inverse=True)
 
     def __str__(self) -> str:
         return "Alternating Inverse Compositional Algorithm"
@@ -1912,7 +1977,7 @@ class ModifiedAlternatingForwardCompositional(ModifiedAlternating):
 
     def _update_warp(self) -> None:
         # update warp based on forward composition
-        self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
+        self.interface.compose_warp(self.dp, inverse=False)
 
     def __str__(self) -> str:
         return "Modified Alternating Forward Compositional Algorithm"
@@ -1933,7 +1998,7 @@ class ModifiedAlternatingInverseCompositional(ModifiedAlternating):
 
     def _update_warp(self) -> None:
         # update warp based on inverse composition
-        self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
+        self.interface.compose_warp(self.dp, inverse=True)
 
     def __str__(self) -> str:
         return "Modified Alternating Inverse Compositional Algorithm"
@@ -2105,7 +2170,7 @@ class WibergForwardCompositional(Wiberg):
 
     def _update_warp(self) -> None:
         # update warp based on forward composition
-        self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
+        self.interface.compose_warp(self.dp, inverse=False)
 
     def __str__(self) -> str:
         return "Wiberg Forward Compositional Algorithm"
@@ -2136,7 +2201,7 @@ class WibergInverseCompositional(Wiberg):
 
     def _update_warp(self) -> None:
         # update warp based on inverse composition
-        self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
+        self.interface.compose_warp(self.dp, inverse=True)
 
     def __str__(self) -> str:
         return "Wiberg Inverse Compositional Algorithm"
