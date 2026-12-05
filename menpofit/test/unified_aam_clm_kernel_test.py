@@ -47,3 +47,8 @@ def test_mean_shift_kernel_is_the_landmark_noise_of_the_shape_model(tiny_unified
     assert np.allclose(algorithm._kernel_grid, expected, rtol=1e-12, atol=0)
     result = fitter.fit_from_shape(images[0], images[0].landmarks["PTS"], max_iters=2)
     assert np.all(np.isfinite(result.final_shape.points))
+
+
+def test_experts_are_trained_on_the_documented_desired_response(tiny_unified_model):
+    model, _ = tiny_unified_model
+    assert all(e.response_covariance == 2 for e in model.expert_ensembles)
