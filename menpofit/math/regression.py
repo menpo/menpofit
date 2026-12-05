@@ -31,6 +31,28 @@ def _with_bias(x: NDArray[Any], R: NDArray[Any], bias: bool) -> NDArray[Any]:
     return np.dot(x, R)
 
 
+def _centred(
+    X: NDArray[Any], Y: NDArray[Any], bias: bool
+) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any], NDArray[Any]]:
+    # with a bias, the features and targets are centred: the intercept is then
+    # given by their means, and the principal components are those of the
+    # variance about the mean
+    if not bias:
+        return X, Y, np.zeros(X.shape[1]), np.zeros(Y.shape[1])
+    x_mean, y_mean = X.mean(axis=0), Y.mean(axis=0)
+    return X - x_mean, Y - y_mean, x_mean, y_mean
+
+
+def _with_intercept(
+    W: NDArray[Any], x_mean: NDArray[Any], y_mean: NDArray[Any], bias: bool
+) -> NDArray[Any]:
+    # the weights of centred data, with the intercept y_mean - x_mean W as the
+    # last row when there is a bias
+    if not bias:
+        return W
+    return np.vstack((W, y_mean - x_mean.dot(W)))
+
+
 class IRLRegression(object):
     r"""
     Class for training and applying Incremental Regularized Linear Regression.
@@ -337,19 +359,24 @@ class PCRRegression(object):
     Class for training and applying Multivariate Linear Regression using
     Principal Component Regression.
 
-    The features (with a column of ones for the bias) are decomposed as
-    ``X = U S V^T`` and the least-squares regression is solved on the
-    leading ``k`` components, ``R = V_k S_k^-1 U_k^T Y``.
+    With a bias, the features and targets are centred on their means. The
+    features are decomposed as ``X = U S V^T`` and the least-squares
+    regression is solved on the leading ``k`` components,
+    ``R = V_k S_k^-1 U_k^T Y``; the intercept ``mean(Y) - mean(X) R`` is the
+    last row of `R`.
 
     Parameters
     ----------
     variance : `float` or ``None``, optional
         The fraction of the variance of the features (the sum of the squared
-        singular values) that is kept: the smallest number of components
-        that explain at least this fraction (at least one). If ``None``, all
-        the components with non-zero singular values are kept.
+        singular values; with a bias, the variance about the mean) that is
+        kept: the smallest number of components that explain at least this
+        fraction (at least one). If ``None``, all the components with
+        non-zero singular values are kept.
     bias : `bool`, optional
-        If ``True``, a bias term is used.
+        If ``True``, an intercept is used and the features are centred. If
+        ``False``, the regression goes through the origin and the components
+        are those of the uncentred features.
     """
 
     R: NDArray[Any]  # set by train
@@ -370,14 +397,15 @@ class PCRRegression(object):
         Y : ``(n_samples, n_dims)`` `ndarray`
             The array of target vectors.
         """
-        if self.bias:
-            X = np.hstack((X, np.ones((X.shape[0], 1))))
+        X, Y, x_mean, y_mean = _centred(X, Y, self.bias)
         U, s, V = np.linalg.svd(X, full_matrices=False)
         # singular values that are zero up to round-off carry no variance
         s = s[s > s[0] * max(X.shape) * np.finfo(s.dtype).eps]
         k = _n_components(s**2, self.variance)
         self.V = V[:k]
-        self.R = (self.V.T / s[:k]).dot(U[:, :k].T.dot(Y))
+        self.R = _with_intercept(
+            (self.V.T / s[:k]).dot(U[:, :k].T.dot(Y)), x_mean, y_mean, self.bias
+        )
 
     def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
@@ -419,7 +447,8 @@ class OptimalLinearRegression(object):
     Class for training and applying Multivariate Linear Regression using optimal
     reconstructions.
 
-    The features (with a column of ones for the bias) are projected on their
+    With a bias, the features and targets are centred on their means (the
+    intercept is the last row of `R`). The features are projected on their
     leading ``k`` principal components and whitened, ``Z = X U_k^T
     L_k^-1/2``. The optimal reconstruction (reduced-rank regression) basis
     ``V`` is given by the eigenvectors of ``Z^T Y Y^T Z`` with non-zero
@@ -431,11 +460,12 @@ class OptimalLinearRegression(object):
     Parameters
     ----------
     variance : `float` or ``None``, optional
-        The fraction of the variance of the features that is kept: the
-        smallest number of principal components that explain at least this
-        fraction (at least one). If ``None``, all the components are kept.
+        The fraction of the variance of the features that is kept (with a
+        bias, the variance about the mean): the smallest number of principal
+        components that explain at least this fraction (at least one). If
+        ``None``, all the components are kept.
     bias : `bool`, optional
-        If ``True``, a bias term is used.
+        If ``True``, an intercept is used and the features are centred.
     """
 
     R: NDArray[Any]  # set by train
@@ -455,8 +485,7 @@ class OptimalLinearRegression(object):
         Y : ``(n_samples, n_dims)`` `ndarray`
             The array of target vectors.
         """
-        if self.bias:
-            X = np.hstack((X, np.ones((X.shape[0], 1))))
+        X, Y, x_mean, y_mean = _centred(X, Y, self.bias)
 
         # Reduce variance of X: the whitened leading components
         U, l, _ = pca(X, centre=False)
@@ -469,7 +498,9 @@ class OptimalLinearRegression(object):
         V = V[:, s > s[0] * max(V.shape) * np.finfo(s.dtype).eps]
         H = V.T.dot(U)
 
-        self.R = H.T.dot(np.linalg.pinv(X.dot(H.T)).dot(Y))
+        self.R = _with_intercept(
+            H.T.dot(np.linalg.pinv(X.dot(H.T)).dot(Y)), x_mean, y_mean, self.bias
+        )
 
     def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""

@@ -174,6 +174,29 @@ def test_principal_component_regression_keeps_the_explained_variance(variance, k
     np.testing.assert_allclose(regression.predict(X), X.dot(expected), atol=1e-12)
 
 
+@pytest.mark.parametrize("variance", [0.5, 0.9, None])
+def test_principal_component_regression_with_a_bias_is_centred(variance):
+    X, Y = regression_data()
+    X = X * np.linspace(0.2, 3.0, 40)  # unequal variances, so a variance selects
+    regression = PCRRegression(variance=variance)
+    regression.train(X, Y)
+    # PCR of the centred data, keeping the variance about the mean, and its intercept
+    x_mean, y_mean = X.mean(axis=0), Y.mean(axis=0)
+    U, s, Vt = np.linalg.svd(X - x_mean, full_matrices=False)
+    explained = np.cumsum(s**2) / np.sum(s**2)
+    k = 40 if variance is None else int(np.argmax(explained >= variance)) + 1
+    W = (Vt[:k].T / s[:k]).dot(U[:, :k].T.dot(Y - y_mean))
+    assert regression.V.shape[0] == k
+    np.testing.assert_allclose(regression.R[:-1], W, atol=1e-10)
+    np.testing.assert_allclose(regression.R[-1], y_mean - x_mean.dot(W), atol=1e-10)
+    # so shifting the features does not change the predictions
+    shifted = PCRRegression(variance=variance)
+    shifted.train(X + 100.0, Y)
+    np.testing.assert_allclose(
+        shifted.predict(X[:5] + 100.0), regression.predict(X[:5]), atol=1e-8
+    )
+
+
 def test_principal_component_regression_without_truncation_is_least_squares():
     X, Y = regression_data()
     regression = PCRRegression()
