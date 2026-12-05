@@ -288,3 +288,25 @@ def test_every_algorithm_fits_a_patch_aam(patch_aam, images, cls):
     image = images[2]
     result = fitter.fit_from_shape(image, image.landmarks[GROUP], max_iters=3)
     assert np.all(np.isfinite(result.final_shape.points))
+
+
+def test_the_patch_products_of_the_jacobian_are_the_products(patch_aam, images):
+    alg = patch_algorithm(patch_aam, lk.WibergForwardCompositional)
+    itf = alg.interface
+    J = itf.steepest_descent_images(itf.gradient(itf.warp(images[2])), alg.dW_dp)
+    for left in (alg.pinv_A_m, alg.A_m_T):
+        direct = left.dot(J)
+        assert_allclose(
+            itf.left_product(left, J),
+            direct,
+            rtol=1e-9,
+            atol=1e-12 * np.abs(direct).max(),
+        )
+    gram = J.T.dot(J)
+    assert_allclose(
+        itf.jacobian_gram(J), gram, rtol=1e-9, atol=1e-12 * np.abs(gram).max()
+    )
+    # a Jacobian the interface did not make is multiplied as it is
+    other = J.copy()
+    assert_array_equal(itf.jacobian_gram(other), other.T.dot(other))
+    assert_array_equal(itf.left_product(alg.pinv_A_m, other), alg.pinv_A_m.dot(other))
