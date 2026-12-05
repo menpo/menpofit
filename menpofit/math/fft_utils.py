@@ -126,7 +126,78 @@ def ndconvolution(wrapped: Callable[..., NDArray[Any]]) -> _NdConvolution:
     return cast(_NdConvolution, wrapper)
 
 
-# TODO: Document me!
+def _fft_convolve(
+    x: NDArray[Any],
+    f: NDArray[Any],
+    mode: str,
+    boundary: PadMode,
+    fft_filter: bool,
+    filter_shape: Sequence[int] | None,
+    reduce: Callable[[NDArray[Any]], NDArray[Any]],
+) -> NDArray[Any]:
+    r"""
+    Shared implementation of :func:`fft_convolve2d` and
+    :func:`fft_convolve2d_sum`. The circular convolution of the padded image and
+    the padded filter is computed on an extended grid, rotated so that its first
+    element is the first element of the linear ``'full'`` convolution, and then
+    cut with the conventions of `scipy.signal.convolve`.
+    """
+    if mode not in ("full", "same", "valid"):
+        raise ValueError(
+            "mode={}, is not supported. The only supported "
+            "modes are: 'full', 'same' and 'valid'.".format(mode)
+        )
+    # shapes as (rows, columns) of python ints
+    xh, xw = int(x.shape[-2]), int(x.shape[-1])
+    if fft_filter:
+        # the filter is given on the frequency domain: its spatial shape is
+        # only known if the caller says so
+        eh, ew = int(f.shape[-2]), int(f.shape[-1])
+        fft_ext_f = f
+    else:
+        filter_shape = (int(f.shape[-2]), int(f.shape[-1]))
+        # linear convolution needs x + f - 1 samples per axis to avoid wrapping
+        eh, ew = xh + filter_shape[0] - 1, xw + filter_shape[1] - 1
+        fft_ext_f = fft2(pad(f, (eh, ew)))
+
+    # extend image and compute the extended convolution in the Fourier domain
+    ext_x = pad(x, (eh, ew), boundary=boundary)
+    ext_c = np.real(ifft2(reduce(fft_ext_f * fft2(ext_x))))
+
+    def offset(ext: int, size: int) -> int:
+        # offset of an array of the given size centred by `pad` in ext samples
+        # (`pad` puts the odd extra sample before the array)
+        return ext - size - (ext - size) // 2
+
+    if filter_shape is None:
+        if mode != "same":
+            raise ValueError(
+                "mode={} with fft_filter=True needs the spatial filter_shape".format(
+                    mode
+                )
+            )
+        # an odd filter centred with `pad` has its centre tap at ext // 2
+        fh, fw = 1, 1  # unused below: 'same' only
+        anchor_h, anchor_w = eh // 2, ew // 2
+    else:
+        fh, fw = int(filter_shape[0]), int(filter_shape[1])
+        # the tap that scipy's 'same' mode aligns with each output pixel
+        anchor_h = offset(eh, fh) + (fh - 1) // 2
+        anchor_w = offset(ew, fw) + (fw - 1) // 2
+    # rotate so that index 0 is the output aligned with x[0, 0] in 'same' mode
+    shift = (-(offset(eh, xh) + anchor_h), -(offset(ew, xw) + anchor_w))
+    ext_c = np.roll(ext_c, shift, axis=(-2, -1))
+
+    if mode == "same":
+        return ext_c[..., :xh, :xw]
+    # rotate back to the start of the 'full' convolution
+    ext_c = np.roll(ext_c, ((fh - 1) // 2, (fw - 1) // 2), axis=(-2, -1))
+    if mode == "full":
+        return ext_c[..., : xh + fh - 1, : xw + fw - 1]
+    # valid
+    return ext_c[..., fh - 1 : xh, fw - 1 : xw]
+
+
 @ndconvolution
 def fft_convolve2d(
     x: NDArray[Any],
@@ -134,10 +205,17 @@ def fft_convolve2d(
     mode: str = "same",
     boundary: PadMode = "constant",
     fft_filter: bool = False,
+    filter_shape: Sequence[int] | None = None,
 ) -> NDArray[Any]:
     r"""
     Performs fast 2d convolution in the frequency domain convolving each image
     channel with its corresponding filter channel.
+
+    With ``boundary='constant'`` the result equals
+    ``scipy.signal.fftconvolve(x, f, mode=mode, axes=(-2, -1))``: ``'full'``
+    has shape ``x + f - 1``, ``'same'`` the shape of ``x`` and ``'valid'``
+    ``x - f + 1``. With ``boundary='symmetric'`` the image is first extended
+    by mirroring instead of with zeros.
 
     Parameters
     ----------
@@ -151,8 +229,17 @@ def fft_convolve2d(
         Determines how the image is padded.
     fft_filter: `bool`, optional
         If `True`, the filter is assumed to be defined on the frequency
-        domain. If `False` the filter is assumed to be defined on the
-        spatial domain.
+        domain, i.e. to be ``fft2(pad(spatial_filter, ext_shape))``, and the
+        convolution is computed on its ``ext_shape`` grid. For an exact linear
+        convolution ``ext_shape`` must be at least ``x + filter_shape - 1``
+        (``x + filter_shape // 2`` suffices for ``'same'`` with the
+        ``'constant'`` boundary). If `False` the filter is assumed to be
+        defined on the spatial domain.
+    filter_shape: ``(int, int)`` or ``None``, optional
+        The spatial shape of the filter when ``fft_filter=True`` (ignored
+        otherwise). Required for the ``'full'`` and ``'valid'`` modes; if
+        ``None`` in ``'same'`` mode the spatial filter is assumed to have odd
+        size, so that its centre is at ``ext_shape // 2``.
 
     Returns
     -------
@@ -160,51 +247,13 @@ def fft_convolve2d(
         Result of convolving each image channel with its corresponding
         filter channel.
     """
-    if fft_filter:
-        # extended shape is filter shape
-        ext_shape = np.asarray(f.shape[-2:])
-
-        # extend image and filter
-        ext_x = pad(x, ext_shape, boundary=boundary)
-
-        # compute ffts of extended image
-        fft_ext_x = fft2(ext_x)
-        fft_ext_f = f
-    else:
-        # extended shape
-        x_shape = np.asarray(x.shape[-2:])
-        f_shape = np.asarray(f.shape[-2:])
-        f_half_shape = (f_shape / 2).astype(int)
-        ext_shape = x_shape + f_half_shape - 1
-
-        # extend image and filter
-        ext_x = pad(x, ext_shape, boundary=boundary)
-        ext_f = pad(f, ext_shape)
-
-        # compute ffts of extended image and extended filter
-        fft_ext_x = fft2(ext_x)
-        fft_ext_f = fft2(ext_f)
-
-    # compute extended convolution in Fourier domain
-    fft_ext_c = fft_ext_f * fft_ext_x
-
-    # compute ifft of extended convolution
-    ext_c = np.real(ifftshift(ifft2(fft_ext_c), axes=(-2, -1)))
-
-    if mode == "full":
-        return ext_c
-    elif mode == "same":
-        return crop(ext_c, x_shape)
-    elif mode == "valid":
-        return crop(ext_c, x_shape - f_half_shape + 1)
-    else:
-        raise ValueError(
-            "mode={}, is not supported. The only supported "
-            "modes are: 'full', 'same' and 'valid'.".format(mode)
-        )
+    return _fft_convolve(x, f, mode, boundary, fft_filter, filter_shape, _identity)
 
 
-# TODO: Document me!
+def _identity(a: NDArray[Any]) -> NDArray[Any]:
+    return a
+
+
 @ndconvolution
 def fft_convolve2d_sum(
     x: NDArray[Any],
@@ -214,11 +263,15 @@ def fft_convolve2d_sum(
     fft_filter: bool = False,
     axis: int = 0,
     keepdims: bool = True,
+    filter_shape: Sequence[int] | None = None,
 ) -> NDArray[Any]:
     r"""
     Performs fast 2d convolution in the frequency domain convolving each image
     channel with its corresponding filter channel and summing across the
     channel axis.
+
+    The shapes of the modes and the meaning of ``fft_filter`` and
+    ``filter_shape`` are those of :func:`fft_convolve2d`.
 
     Parameters
     ----------
@@ -232,63 +285,26 @@ def fft_convolve2d_sum(
         Determines how the image is padded.
     fft_filter: `bool`, optional
         If `True`, the filter is assumed to be defined on the frequency
-        domain. If `False` the filter is assumed to be defined on the
-        spatial domain.
+        domain (see :func:`fft_convolve2d`). If `False` the filter is assumed
+        to be defined on the spatial domain.
     axis : `int`, optional
         The axis across to which the summation is performed.
     keepdims: `boolean`, optional
         If `True` the number of dimensions of the result is the same as the
         number of dimensions of the filter. If `False` the channel dimension
         is lost in the result.
+    filter_shape: ``(int, int)`` or ``None``, optional
+        The spatial shape of the filter when ``fft_filter=True``.
+
     Returns
     -------
     c: ``(1, height, width)`` `ndarray`
         Result of convolving each image channel with its corresponding
         filter channel and summing across the channel axis.
     """
-    if fft_filter:
-        fft_ext_f = f
 
-        # extended shape is fft_ext_filter shape
-        x_shape = np.asarray(x.shape[-2:])
-        f_shape = ((np.asarray(fft_ext_f.shape[-2:]) + 1) / 1.5).astype(int)
-        f_half_shape = (f_shape / 2).astype(int)
-        ext_shape = np.asarray(f.shape[-2:])
+    def reduce(a: NDArray[Any]) -> NDArray[Any]:
+        summed: NDArray[Any] = np.sum(a, axis=axis)
+        return np.expand_dims(summed, axis) if keepdims else summed
 
-        # extend image and filter
-        ext_x = pad(x, ext_shape, boundary=boundary)
-
-        # compute ffts of extended image
-        fft_ext_x = fft2(ext_x)
-    else:
-        # extended shape
-        x_shape = np.asarray(x.shape[-2:])
-        f_shape = np.asarray(f.shape[-2:])
-        f_half_shape = (f_shape / 2).astype(int)
-        ext_shape = x_shape + f_half_shape - 1
-
-        # extend image and filter
-        ext_x = pad(x, ext_shape, boundary=boundary)
-        ext_f = pad(f, ext_shape)
-
-        # compute ffts of extended image and extended filter
-        fft_ext_x = fft2(ext_x)
-        fft_ext_f = fft2(ext_f)
-
-    # compute extended convolution in Fourier domain
-    fft_ext_c = (fft_ext_f * fft_ext_x).sum(axis=axis, keepdims=keepdims)
-
-    # compute ifft of extended convolution
-    ext_c = np.real(ifftshift(ifft2(fft_ext_c), axes=(-2, -1)))
-
-    if mode == "full":
-        return ext_c
-    elif mode == "same":
-        return crop(ext_c, x_shape)
-    elif mode == "valid":
-        return crop(ext_c, x_shape - f_half_shape + 1)
-    else:
-        raise ValueError(
-            "mode={}, is not supported. The only supported "
-            "modes are: 'full', 'same' and 'valid'.".format(mode)
-        )
+    return _fft_convolve(x, f, mode, boundary, fft_filter, filter_shape, reduce)
