@@ -16,23 +16,28 @@ class IRLRegression(object):
     r"""
     Class for training and applying Incremental Regularized Linear Regression.
 
-    The solution of ridge regression only depends on the products ``X^T X`` and
-    ``X^T Y``, which are sums over the samples. They are accumulated (so
-    incrementing adds the new samples to them) and the normal equations are
-    solved with a Cholesky factorisation, which needs ``X^T X`` to be positive
-    definite: use a ridge penalty (``alpha > 0``) when there are fewer samples
-    than features.
+    Ridge regression of the targets ``Y`` on the features ``X``. With a bias,
+    the intercept is not penalised: the features and targets are centred on
+    their means, ``W = (X_c^T X_c + alpha I)^-1 X_c^T Y_c`` and the intercept
+    is ``b = mean(Y) - mean(X) W``, so shifting the features does not change
+    the predictions. The solution only depends on the means and the
+    co-moments ``X_c^T X_c`` and ``X_c^T Y_c``, which are merged batch by
+    batch (incrementing gives exactly the model trained on all the samples).
+    The normal equations are solved with a Cholesky factorisation, which
+    needs ``X_c^T X_c`` to be positive definite: use a ridge penalty
+    (``alpha > 0``) when there are fewer samples than features.
 
     Parameters
     ----------
     alpha : `float`, optional
         The regularization parameter of the features.
     bias : `bool`, optional
-        If ``True``, a bias term is used.
+        If ``True``, an (unpenalised) bias term is used. The trained weights
+        `W` then have the bias as their last row.
     incrementable : `bool`, optional
         If ``True``, then the regression model will have the ability to get
-        incremented: ``X^T X`` is kept (``n_features ** 2`` values, twice that
-        while solving).
+        incremented: ``X_c^T X_c`` is kept (``n_features ** 2`` values, twice
+        that while solving).
     """
 
     def __init__(
@@ -44,8 +49,8 @@ class IRLRegression(object):
         self._W: NDArray[Any] | None = None
         self._XX: NDArray[Any] | None = None
         self._XY: NDArray[Any] | None = None
-        self._x_sum: NDArray[Any]
-        self._y_sum: NDArray[Any]
+        self._x_mean: NDArray[np.float64]
+        self._y_mean: NDArray[np.float64]
         self._n_samples: int
 
     @property
@@ -103,15 +108,19 @@ class IRLRegression(object):
 
     def _accumulate(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         # Ridge regression is W = (X^T X + alpha I)^-1 X^T Y, with X the features
-        # (n_samples x n_features) and Y the targets (n_samples x n_dims). Both
-        # products are sums over the samples, so they are accumulated over batches:
-        #   _XX = sum of X^T X  (n_features x n_features, symmetric: only its lower
-        #                        triangle is computed)
-        #   _XY = sum of X^T Y  (n_features x n_dims)
-        # With a bias, X has a column of ones appended, which is not built (it would
-        # copy X): the entries of the products that it adds are
-        #   _x_sum = sum of X^T 1 (n_features), _y_sum = sum of Y^T 1 (n_dims) and
-        #   _n_samples = 1^T 1.
+        # (n_samples x n_features) and Y the targets (n_samples x n_dims). Kept
+        # over the batches:
+        #   _XX = X^T X  (n_features x n_features, symmetric: only its lower
+        #                 triangle is computed)
+        #   _XY = X^T Y  (n_features x n_dims)
+        # With a bias, X and Y are centred on their means (kept in float64 with
+        # the sample count), which leaves the intercept unpenalised and keeps the
+        # matrix well conditioned whatever the offset of the features. A batch
+        # is centred on its own means and merged with the totals (Chan et al.):
+        # with n_a, n_b samples and dx, dy the differences of the batch means
+        # from the running means,
+        #   _XX += X_b^T X_b + n_a n_b / (n_a + n_b) dx dx^T
+        #   _XY += X_b^T Y_b + n_a n_b / (n_a + n_b) dx dy^T
         # The matrix has the precision of the features: float32 features give a
         # float32 matrix, half the memory of float64.
         X = np.asarray(X)
@@ -119,21 +128,43 @@ class IRLRegression(object):
             X = X.astype(np.float64)
         X = np.ascontiguousarray(X)
         Y = np.asarray(Y).astype(X.dtype, copy=False)
+        n_batch, n_features = X.shape
         if self._XX is None:
-            n_features = X.shape[1]
             self._XX = np.zeros((n_features, n_features), dtype=X.dtype, order="F")
             self._XY = np.zeros((n_features, Y.shape[1]), dtype=X.dtype)
-            self._x_sum = np.zeros(n_features, dtype=np.float64)
-            self._y_sum = np.zeros(Y.shape[1], dtype=np.float64)
+            self._x_mean = np.zeros(n_features)
+            self._y_mean = np.zeros(Y.shape[1])
             self._n_samples = 0
-        # X.T is Fortran ordered, so BLAS needs no copy of X
+        assert self._XY is not None
         syrk = get_blas_funcs("syrk", (X,))
-        self._XX = syrk(1.0, X.T, beta=1.0, c=self._XX, lower=1, overwrite_c=1)
-        self._XY += X.T.dot(Y)
-        if self.bias:
-            self._x_sum += X.sum(axis=0, dtype=np.float64)
-            self._y_sum += Y.sum(axis=0, dtype=np.float64)
-            self._n_samples += X.shape[0]
+        if not self.bias:
+            # X.T is Fortran ordered, so BLAS needs no copy of X
+            self._XX = syrk(1.0, X.T, beta=1.0, c=self._XX, lower=1, overwrite_c=1)
+            self._XY += X.T.dot(Y)
+            return
+        x_mean = X.mean(axis=0, dtype=np.float64)
+        y_mean = Y.mean(axis=0, dtype=np.float64)
+        Y_centred = (Y - y_mean).astype(X.dtype, copy=False)
+        # centre the features a block of rows at a time, to bound the copy
+        rows = max(1, 2**22 // n_features)
+        for start in range(0, n_batch, rows):
+            block = (X[start : start + rows] - x_mean).astype(X.dtype, copy=False)
+            self._XX = syrk(1.0, block.T, beta=1.0, c=self._XX, lower=1, overwrite_c=1)
+            self._XY += block.T.dot(Y_centred[start : start + rows])
+        n_total = self._n_samples + n_batch
+        if self._n_samples:
+            dx, dy = x_mean - self._x_mean, y_mean - self._y_mean
+            scale = self._n_samples * n_batch / n_total
+            syr = get_blas_funcs("syr", (self._XX,))
+            self._XX = syr(
+                scale, dx.astype(X.dtype), lower=1, a=self._XX, overwrite_a=1
+            )
+            self._XY += (scale * np.outer(dx, dy)).astype(X.dtype)
+            self._x_mean += dx * (n_batch / n_total)
+            self._y_mean += dy * (n_batch / n_total)
+        else:
+            self._x_mean, self._y_mean = x_mean, y_mean
+        self._n_samples = n_total
 
     def _solve(self) -> None:
         # The factorisation overwrites its matrix: when the model can be
@@ -146,9 +177,6 @@ class IRLRegression(object):
             self._XX = self._XY = None
         if self.alpha:
             XX[np.diag_indices_from(XX)] += self.alpha
-        right_hand_side = XY
-        if self.bias:
-            right_hand_side = np.hstack((XY, self._x_sum[:, None].astype(XY.dtype)))
         try:
             factor = cho_factor(XX, lower=True, overwrite_a=True, check_finite=False)
         except np.linalg.LinAlgError as error:
@@ -157,19 +185,12 @@ class IRLRegression(object):
                 "definite (for example, with fewer samples than features): "
                 "use a ridge penalty (alpha > 0)."
             ) from error
-        solution = cho_solve(factor, right_hand_side, check_finite=False)
+        weights = cho_solve(factor, XY, check_finite=False)
         if not self.bias:
-            self._W = solution
+            self._W = weights
             return
-        # With the column of ones, the system is
-        #   [[XX + alpha I, x_sum], [x_sum^T, n + alpha]] [W; w0] = [XY; y_sum]
-        # and its Schur complement for w0 is n + alpha - x_sum^T (XX + alpha I)^-1 x_sum
-        weights, from_ones = solution[:, :-1], solution[:, -1]
-        schur = self._n_samples + self.alpha - self._x_sum.dot(from_ones)
-        w0 = (self._y_sum - self._x_sum.dot(weights)) / schur
-        self._W = np.vstack((weights - np.outer(from_ones, w0), w0)).astype(
-            weights.dtype, copy=False
-        )
+        intercept = self._y_mean - self._x_mean.dot(weights)
+        self._W = np.vstack((weights, intercept.astype(weights.dtype)))
 
     def predict(self, x: NDArray[Any]) -> NDArray[Any]:
         r"""
@@ -177,21 +198,18 @@ class IRLRegression(object):
 
         Parameters
         ----------
-        x : ``(n_features,)`` `ndarray`
-            The input feature vector.
+        x : ``(n_features,)`` or ``(n_samples, n_features)`` `ndarray`
+            The input feature vector(s).
 
         Returns
         -------
-        prediction : ``(n_dims,)`` `ndarray`
-            The prediction vector.
+        prediction : ``(n_dims,)`` or ``(n_samples, n_dims)`` `ndarray`
+            The prediction vector(s).
         """
-        if self.bias:
-            if len(x.shape) == 1:
-                x = np.hstack((x, np.ones(1)))
-            else:
-                x = np.hstack((x, np.ones((x.shape[0], 1))))
         W = self.W
         assert W is not None, "the model has not been trained"
+        if self.bias:
+            return np.dot(x, W[:-1]) + W[-1]
         return np.dot(x, W)
 
 
