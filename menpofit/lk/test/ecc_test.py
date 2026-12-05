@@ -69,8 +69,11 @@ def test_ecc_step_maximises_the_linearised_correlation(inverse):
     # the paper's step is the exact maximiser in both directions; the inverse
     # step used the forward lambda (lin = w), off by ~1% in dp
     assert rho(dp) == pytest.approx(rho(best), abs=1e-12)
+    # rho is flat at its maximum, so a numerical argmax is only accurate to
+    # about sqrt(machine epsilon) of dp (1e-6 relative, platform-dependent);
+    # 1e-4 still tells the 0.2-1.3% error of the forward lambda apart
     best = minimize(lambda d: -rho(d), dp, method="BFGS", options={"gtol": 1e-14}).x
-    assert dp == pytest.approx(best, rel=1e-6, abs=1e-9)
+    assert dp == pytest.approx(best, rel=1e-4)
 
 
 @pytest.mark.parametrize(
