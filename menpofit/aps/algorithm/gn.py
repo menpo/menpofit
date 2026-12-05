@@ -150,6 +150,37 @@ class GaussNewtonBaseInterface(object):
         tmp = self.ds_dp_vectorized().T.dot(self.Q_d())
         return tmp.dot(self.ds_dp_vectorized()) * self.weight
 
+    def deformation_residual(self) -> NDArray[Any]:
+        r"""
+        Returns the difference between the current shape and the mean of the
+        deformation model, :math:`\mathbf{s} - \bar{\mathbf{s}}_d`, of size
+        :math:`2n`. The shape is taken in the frame the deformation model was
+        trained in: the aligned (model) frame, i.e. without the similarity
+        transform, if ``use_procrustes``, else the image frame.
+
+        :type: `ndarray`
+        """
+        if self.use_procrustes:
+            shape = self.transform.model.instance(self.transform.weights)
+        else:
+            shape = self.transform.target
+        return shape.as_vector() - self.deformation_model.mean_vector
+
+    def deformation_cost(self, residual: NDArray[Any]) -> float:
+        r"""
+        Returns the weighted deformation cost
+
+        .. math::
+
+            w (\mathbf{s} - \bar{\mathbf{s}}_d)^T \mathbf{Q}_d
+            (\mathbf{s} - \bar{\mathbf{s}}_d)
+
+        given the residual of :meth:`deformation_residual`.
+
+        :type: `float`
+        """
+        return float(residual.dot(self.Q_d().dot(residual)) * self.weight)
+
     def warp(self, image: Image) -> Image:
         r"""
         Function that warps the input image, i.e. extracts the patches and
@@ -418,6 +449,14 @@ class GaussNewton(object):
         # vectorize it and mask it
         self.a_bar_m = self.a_bar.as_vector()[self.interface.i_mask]
 
+        # gradient of the deformation cost (up to the factor 2 shared with
+        # the appearance term) is w U_S^T Q_d (s - s_d)
+        U_T_Q_d = self.interface.ds_dp_vectorized().T.dot(self.interface.Q_d())
+        self._w_U_T_Q_d = self.interface.weight * U_T_Q_d
+
+    def _deformation_gradient(self, residual: NDArray[Any]) -> NDArray[Any]:
+        return self._w_U_T_Q_d.dot(residual)
+
 
 class Inverse(GaussNewton):
     r"""
@@ -489,17 +528,7 @@ class Inverse(GaussNewton):
                 )
             )
 
-        def deformation_cost_closure(x: PointCloud) -> float:
-            tmp_shape = x.from_vector(
-                x.as_vector() - self.deformation_model.mean_vector
-            )
-            cost = self.deformation_model.mahalanobis_distance(
-                tmp_shape, subtract_mean=False, square_root=False
-            )
-            return float(cost * self.interface.weight)
-
-            # initialize transform
-
+        # initialize transform
         self.transform.set_target(initial_shape)
         p_list = [self.transform.as_vector()]
         shapes = [self.transform.target]
@@ -524,16 +553,15 @@ class Inverse(GaussNewton):
         costs: list[float] | None = None
         if return_costs:
             appearance_costs = [appearance_cost_closure(self.e_m)]
-            deformation_costs = [deformation_cost_closure(shapes[-1])]
+            deformation_costs = [
+                self.interface.deformation_cost(self.interface.deformation_residual())
+            ]
             costs = [appearance_costs[-1] + deformation_costs[-1]]
 
         while k < max_iters and eps > self.eps:
             # compute gauss-newton parameter updates
             b = self._J_a_T_Q_a.dot(self.e_m)
-            p = p_list[-1].copy()
-            if self.interface.use_procrustes:
-                p[0:4] = 0
-            b += self._H_s.dot(p)
+            b += self._deformation_gradient(self.interface.deformation_residual())
             dp = self._inv_H.dot(b)
 
             # update warp
@@ -557,7 +585,11 @@ class Inverse(GaussNewton):
                 and costs is not None
             ):
                 appearance_costs.append(appearance_cost_closure(self.e_m))
-                deformation_costs.append(deformation_cost_closure(shapes[-1]))
+                deformation_costs.append(
+                    self.interface.deformation_cost(
+                        self.interface.deformation_residual()
+                    )
+                )
                 costs.append(appearance_costs[-1] + deformation_costs[-1])
 
             # test convergence
@@ -648,15 +680,6 @@ class Forward(GaussNewton):
                 )
             )
 
-        def deformation_cost_closure(x: PointCloud) -> float:
-            tmp_shape = x.from_vector(
-                x.as_vector() - self.deformation_model.mean_vector
-            )
-            cost = self.deformation_model.mahalanobis_distance(
-                tmp_shape, subtract_mean=False, square_root=False
-            )
-            return float(cost * self.interface.weight)
-
         # initialize transform
         self.transform.set_target(initial_shape)
         p_list = [self.transform.as_vector()]
@@ -682,7 +705,9 @@ class Forward(GaussNewton):
         costs: list[float] | None = None
         if return_costs:
             appearance_costs = [appearance_cost_closure(self.e_m)]
-            deformation_costs = [deformation_cost_closure(shapes[-1])]
+            deformation_costs = [
+                self.interface.deformation_cost(self.interface.deformation_residual())
+            ]
             costs = [appearance_costs[-1] + deformation_costs[-1]]
 
         while k < max_iters and eps > self.eps:
@@ -700,10 +725,7 @@ class Forward(GaussNewton):
 
             # compute gauss-newton parameter updates
             b = J_a_T_Q_a.dot(self.e_m)
-            p = p_list[-1].copy()
-            if self.interface.use_procrustes:
-                p[0:4] = 0
-            b += self._H_s.dot(p)
+            b += self._deformation_gradient(self.interface.deformation_residual())
             dp = -np.linalg.solve(H, b)
 
             # update warp
@@ -727,7 +749,11 @@ class Forward(GaussNewton):
                 and costs is not None
             ):
                 appearance_costs.append(appearance_cost_closure(self.e_m))
-                deformation_costs.append(deformation_cost_closure(shapes[-1]))
+                deformation_costs.append(
+                    self.interface.deformation_cost(
+                        self.interface.deformation_residual()
+                    )
+                )
                 costs.append(appearance_costs[-1] + deformation_costs[-1])
 
             # test convergence
