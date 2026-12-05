@@ -11,6 +11,7 @@ import pytest
 from menpofit.math import (
     IIRLRegression,
     IRLRegression,
+    OPPRegression,
     OptimalLinearRegression,
     PCRRegression,
 )
@@ -202,3 +203,35 @@ def test_optimal_linear_regression_keeps_at_least_one_component():
     U, s, Vt = np.linalg.svd(X, full_matrices=False)
     X_1 = s[0] * np.outer(U[:, 0], Vt[0])
     np.testing.assert_allclose(optimal.R, np.linalg.pinv(X_1).dot(Y), atol=1e-12)
+
+
+def test_whitened_procrustes_regression_uses_one_transform():
+    X, Y = regression_data()
+    regression = OPPRegression(whiten=True)
+    regression.train(X, Y)
+    # the whitening from the SVD of the features (the signs of its columns do not change
+    # the predictions), and the Procrustes solution on the whitened features
+    Xb = np.hstack((X, np.ones((500, 1))))
+    _, s, Vt = np.linalg.svd(Xb, full_matrices=False)
+    Z = Xb.dot(Vt.T * (np.sqrt(500 - 1) / s))
+    U, _, Wt = np.linalg.svd(Z.T.dot(Y), full_matrices=False)
+    np.testing.assert_allclose(regression.predict(X), Z.dot(U.dot(Wt)), atol=1e-10)
+    np.testing.assert_allclose(regression.predict(X[4]), regression.predict(X)[4])
+    # the whitened training features have an identity (uncentred) covariance
+    assert regression.whitening is not None
+    Z = Xb.dot(regression.whitening)
+    np.testing.assert_allclose(Z.T.dot(Z) / (500 - 1), np.eye(Z.shape[1]), atol=1e-10)
+
+
+def test_procrustes_regression_is_the_closest_orthonormal_map():
+    X, Y = regression_data()
+    regression = OPPRegression(bias=False)
+    regression.train(X, Y)
+    R = regression.R
+    np.testing.assert_allclose(R.T.dot(R), np.eye(Y.shape[1]), atol=1e-12)
+    # no orthonormal perturbation of R fits better
+    rng = np.random.RandomState(3)
+    best = np.linalg.norm(X.dot(R) - Y)
+    for _ in range(5):
+        Q = np.linalg.qr(R + 0.01 * rng.randn(*R.shape))[0]
+        assert np.linalg.norm(X.dot(Q) - Y) > best

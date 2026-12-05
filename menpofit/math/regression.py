@@ -507,15 +507,23 @@ class OPPRegression(object):
     Class for training and applying Multivariate Linear Regression using
     Orthogonal Procrustes Problem reconstructions.
 
+    The regressor is the matrix with orthonormal columns closest to mapping
+    the features to the targets, ``R = argmin ||X R - Y||`` subject to
+    ``R^T R = I``, given by ``R = U V^T`` from the SVD ``X^T Y = U S V^T``.
+
     Parameters
     ----------
     bias : `bool`, optional
         If ``True``, a bias term is used.
     whiten : `bool`, optional
-        Whether to use a whitened PCA model.
+        If ``True``, the features (with the column of ones for the bias) are
+        first whitened with their uncentred PCA, ``Z = X U^T L^-1/2``, so that
+        ``Z^T Z / (n_samples - 1) = I``; the same transform is applied when
+        predicting (it is folded into `R`).
     """
 
     R: NDArray[Any]  # set by train
+    whitening: NDArray[Any] | None  # set by train
 
     def __init__(self, bias: bool = True, whiten: bool = False) -> None:
         self.bias = bias
@@ -527,25 +535,26 @@ class OPPRegression(object):
 
         Parameters
         ----------
-        X : ``(n_features, n_samples)`` `ndarray`
+        X : ``(n_samples, n_features)`` `ndarray`
             The array of feature vectors.
-        Y : ``(n_dims, n_samples)`` `ndarray`
+        Y : ``(n_samples, n_dims)`` `ndarray`
             The array of target vectors.
         """
         if self.bias:
             # add bias
             X = np.hstack((X, np.ones((X.shape[0], 1))))
 
-        # Whiten
+        self.whitening = None
         if self.whiten:
             U, l, _ = pca(X, centre=False)
-            inv_eig = np.sqrt(np.linalg.inv(np.diag(l)))
-            U = inv_eig.dot(U)
-            X = X.dot(U.T).dot(U)
+            self.whitening = U.T / np.sqrt(l)
+            X = X.dot(self.whitening)
 
-        U, _, V = np.linalg.svd(X.T.dot(Y), full_matrices=False)
         # Skinny SVD
+        U, _, V = np.linalg.svd(X.T.dot(Y), full_matrices=False)
         self.R = U.dot(V)
+        if self.whitening is not None:
+            self.R = self.whitening.dot(self.R)
 
     def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
@@ -571,17 +580,12 @@ class OPPRegression(object):
 
         Parameters
         ----------
-        x : ``(n_features,)`` `ndarray`
-            The input feature vector.
+        x : ``(n_features,)`` or ``(n_samples, n_features)`` `ndarray`
+            The input feature vector(s).
 
         Returns
         -------
-        prediction : ``(n_dims,)`` `ndarray`
-            The prediction vector.
+        prediction : ``(n_dims,)`` or ``(n_samples, n_dims)`` `ndarray`
+            The prediction vector(s).
         """
-        if self.bias:
-            if len(x.shape) == 1:
-                x = np.hstack((x, np.ones(1)))
-            else:
-                x = np.hstack((x, np.ones((x.shape[0], 1))))
-        return np.dot(x, self.R)
+        return _with_bias(x, self.R, self.bias)
