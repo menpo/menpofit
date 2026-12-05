@@ -64,6 +64,57 @@ class Residual(object):
             grad = grad.set_boundary_pixels()
         return grad
 
+    @staticmethod
+    def _in_template_frame(
+        image: Image, dW_dp: NDArray[Any], forward: tuple[MaskedImage, Any] | None
+    ) -> tuple[Image, NDArray[Any]]:
+        r"""
+        Expresses the linearisation of the forward additive algorithm in the
+        template frame, for residuals whose features are computed on the
+        warped image (derivatives of the warped image in template coordinates).
+
+        A change :math:`\Delta p` of the warp moves the warped image
+        :math:`I(W(x;p))` by :math:`\delta x = (\partial W / \partial x)^{-1}
+        (\partial W / \partial p) \Delta p` in the template frame, so the
+        steepest descent images are those of the forward compositional
+        algorithm on the warped image with that Jacobian.
+
+        Parameters
+        ----------
+        image : `menpo.image.Image`
+            The input image (forward additive) or the image the steepest
+            descent images are computed on (other algorithms).
+        dW_dp : ``(n_dims, h, w, n_params)`` `ndarray`
+            The Jacobian of the warp.
+        forward : `tuple` or ``None``
+            ``(template, transform)`` in the forward additive algorithm,
+            ``None`` otherwise (then `image` and `dW_dp` are returned as they
+            are).
+
+        Returns
+        -------
+        image : `menpo.image.Image`
+            The image warped into the template frame.
+        dx_dp : ``(n_dims, h, w, n_params)`` `ndarray`
+            :math:`(\partial W / \partial x)^{-1} \partial W / \partial p`.
+        """
+        if not forward:
+            return image, dW_dp
+        template, transform = forward
+        IWxp = image.warp_to_mask(template.mask, transform, warp_landmarks=False)
+        # dW_dx[i, j, k]: derivative of the j'th coordinate of the warp of the
+        # i'th pixel with respect to its k'th coordinate (axis 0 may have
+        # length 1 for affine warps)
+        dW_dx = transform.d_dx(template.indices())
+        dx_dW = np.linalg.inv(dW_dx)
+        dx_dW = np.broadcast_to(
+            dx_dW.reshape((-1,) + dW_dp.shape[1:-1] + dx_dW.shape[-2:])
+            if dx_dW.shape[0] > 1
+            else dx_dW,
+            dW_dp.shape[1:-1] + dx_dW.shape[-2:],
+        )
+        return IWxp, np.einsum("...jk,k...p->j...p", dx_dW, dW_dp)
+
     @abc.abstractmethod
     def steepest_descent_images(
         self,
@@ -795,16 +846,17 @@ class GradientImages(Residual):
         VT_dW_dp : ``(N, n_params)`` `ndarray`
             The steepest descent images
         """
+        # the forward additive algorithm is linearised in the template frame
+        image, dW_dp = self._in_template_frame(image, dW_dp, forward)
         n_dims = image.n_dims
         n_channels = image.n_channels
 
-        # compute gradient
-        first_grad = self.gradient(image, forward=forward)
-        self._template_grad = self._regularise_gradients(first_grad)
+        # compute regularised gradient
+        grad = self._regularise_gradients(self.gradient(image))
 
         # compute gradient
         # second_grad:  dims x dims x ch x pixels
-        second_grad = self.gradient(self._template_grad)
+        second_grad = self.gradient(grad)
         second_grad = (
             second_grad.masked_pixels()
             .flatten()
@@ -891,13 +943,13 @@ class GradientImages(Residual):
         sd_delta_p : ``(n_params,)`` `ndarray`
             The steepest descent parameter updates.
         """
-        # compute image regularized gradient
-        IWxp_grad = self.gradient(image)
-        IWxp_grad = self._regularise_gradients(IWxp_grad)
+        # compute the regularised gradients of the image and the template
+        IWxp_grad = self._regularise_gradients(self.gradient(image))
+        template_grad = self._regularise_gradients(self.gradient(template))
 
         # compute vectorized error_image
         # error_img: (dims x ch x pixels)
-        self._error_img = IWxp_grad.as_vector() - self._template_grad.as_vector()
+        self._error_img = IWxp_grad.as_vector() - template_grad.as_vector()
 
         # compute steepest descent update
         # sdi.T:      params x (dims x ch x pixels)
@@ -935,6 +987,15 @@ class GradientCorrelation(Residual):
         Conference on Computer Vision (ICCV), pp. 1847-1854, November 2011.
     """
 
+    def _orientations(self, image: Image) -> tuple[NDArray[Any], NDArray[Any]]:
+        # cos and sin of the gradient orientation (axis 0 is y, axis 1 is x)
+        # grad:              dims x ch x pixels
+        # cos_phi, sin_phi:         ch x pixels
+        grad = self.gradient(image)
+        grad = grad.as_vector().reshape((image.n_dims, image.n_channels) + image.shape)
+        phi = np.angle(grad[1, ...] + 1j * grad[0, ...])
+        return np.cos(phi), np.sin(phi)
+
     def steepest_descent_images(
         self,
         image: Image,
@@ -971,12 +1032,14 @@ class GradientCorrelation(Residual):
         VT_dW_dp : ``(N, n_params)`` `ndarray`
             The steepest descent images
         """
+        # the forward additive algorithm is linearised in the template frame
+        image, dW_dp = self._in_template_frame(image, dW_dp, forward)
         n_dims = image.n_dims
         n_channels = image.n_channels
 
         # compute gradient
         # grad:  dims x ch x pixels
-        grad = self.gradient(image, forward=forward)
+        grad = self.gradient(image)
         grad2 = grad.as_vector().reshape((n_dims, n_channels) + grad.shape)
 
         # compute IGOs (remember axis 0 is y, axis 1 is x)
@@ -985,8 +1048,8 @@ class GradientCorrelation(Residual):
         # cos_phi:        ch x pixels
         # sin_phi:        ch x pixels
         phi = np.angle(grad2[1, ...] + 1j * grad2[0, ...])
-        self._cos_phi = np.cos(phi)
-        self._sin_phi = np.sin(phi)
+        cos_phi = np.cos(phi)
+        sin_phi = np.sin(phi)
 
         # concatenate sin and cos terms so that we can take the second
         # derivatives correctly. sin(phi) = y and cos(phi) = x which is the
@@ -995,9 +1058,7 @@ class GradientCorrelation(Residual):
         # sin_phi:         ch  x pixels
         # grad:    (dims x ch) x pixels
         grad.from_vector_inplace(
-            np.concatenate(
-                (self._sin_phi[None, ...], self._cos_phi[None, ...]), axis=0
-            ).ravel()
+            np.concatenate((sin_phi[None, ...], cos_phi[None, ...]), axis=0).ravel()
         )
 
         # compute IGOs gradient
@@ -1014,8 +1075,8 @@ class GradientCorrelation(Residual):
 
         # complete full IGOs gradient computation
         # second_grad:  dims x dims x ch x pixels
-        second_grad[1, ...] = -self._sin_phi[None, ...] * second_grad[1, ...]
-        second_grad[0, ...] = self._cos_phi[None, ...] * second_grad[0, ...]
+        second_grad[1, ...] = -sin_phi[None, ...] * second_grad[1, ...]
+        second_grad[0, ...] = cos_phi[None, ...] * second_grad[0, ...]
 
         # compute steepest descent images
         # gradient: dims x dims x ch x pixels
@@ -1023,10 +1084,6 @@ class GradientCorrelation(Residual):
         # sdi:                    ch x pixels x params
         aux = second_grad[..., None] * dW_dp[None, :, None, ...]
         sdi = aux.reshape(((-1,) + aux.shape[2:])).sum(axis=0)
-
-        # compute constant N
-        # N:  1
-        self._N = grad.n_parameters / 2
 
         # reshape steepest descent images
         # sdi: (ch x pixels) x params
@@ -1098,27 +1155,14 @@ class GradientCorrelation(Residual):
         sd_delta_p : ``(n_params,)`` `ndarray`
             The steepest descent parameter updates.
         """
-        n_dims = image.n_dims
-        n_channels = image.n_channels
+        # compute IGOs of the image and the template
+        # cos_phi, sin_phi:  ch x pixels
+        IWxp_cos_phi, IWxp_sin_phi = self._orientations(image)
+        cos_phi, sin_phi = self._orientations(template)
 
-        # compute image gradient
-        IWxp_grad = self.gradient(image)
-        IWxp_grad = IWxp_grad.as_vector().reshape((n_dims, n_channels) + image.shape)
-
-        # compute IGOs (remember axis 0 is y, axis 1 is x)
-        # IWxp_grad:     dims x ch x pixels
-        # phi:                  ch x pixels
-        # IWxp_cos_phi:         ch x pixels
-        # IWxp_sin_phi:         ch x pixels
-        phi = np.angle(IWxp_grad[1, ...] + 1j * IWxp_grad[0, ...])
-        IWxp_cos_phi = np.cos(phi)
-        IWxp_sin_phi = np.sin(phi)
-
-        # compute error image
+        # compute error image: sin(phi_image - phi_template)
         # error_img:  (ch x h x w)
-        self._error_img = (
-            self._cos_phi * IWxp_sin_phi - self._sin_phi * IWxp_cos_phi
-        ).ravel()
+        self._error_img = (cos_phi * IWxp_sin_phi - sin_phi * IWxp_cos_phi).ravel()
 
         # compute steepest descent update
         # sdi:       (ch x pixels) x params
@@ -1126,9 +1170,9 @@ class GradientCorrelation(Residual):
         # sdu:                      params
         sdu = sdi.T.dot(self._error_img)
 
-        # compute step size
-        qp = np.sum(self._cos_phi * IWxp_cos_phi + self._sin_phi * IWxp_sin_phi)
-        self._l = self._N / qp
+        # compute step size: N / sum(cos(phi_image - phi_template))
+        qp = np.sum(cos_phi * IWxp_cos_phi + sin_phi * IWxp_sin_phi)
+        self._l = self._error_img.size / qp
         return self._l * sdu
 
     def cost_closure(self) -> float:

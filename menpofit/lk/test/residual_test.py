@@ -11,7 +11,13 @@ from menpofit.lk.algorithm import (
     ForwardCompositional,
     InverseCompositional,
 )
-from menpofit.lk.residual import ECC, SSD, FourierSSD
+from menpofit.lk.residual import (
+    ECC,
+    SSD,
+    FourierSSD,
+    GradientCorrelation,
+    GradientImages,
+)
 from menpofit.transform import DifferentiableAlignmentAffine
 
 
@@ -53,12 +59,12 @@ def test_unit_kernel_cost_equals_the_plain_cost(residual_cls):
     assert costs[1] == pytest.approx(costs[0], rel=1e-12)
 
 
-def _scene(size=40, seed=0):
+def _scene(size=40, seed=0, scale=1.0, angle=0.2):
     # a smooth random image, a template cut out of it by a known affine warp and
     # the template's corners as the shape that drives the warp
     rng = np.random.RandomState(seed)
     image = Image(gaussian_filter(rng.randn(110, 110), 4.0)[None] * 10)
-    c, s = np.cos(0.2), np.sin(0.2)
+    c, s = scale * np.cos(angle), scale * np.sin(angle)
     warp = Affine(np.array([[c, -s, 30.0], [s, c, 25.0], [0, 0, 1]]))
     template = image.warp_to_mask(
         MaskedImage.init_blank((size, size)).mask, warp, warp_landmarks=False
@@ -121,3 +127,73 @@ def test_ecc_recovers_a_known_affine_warp(algorithm_cls, n_iters, seed):
     # and forward compositional was still 0.02-0.24 px off after 5 iterations
     # with the inverse-form step
     assert _fit(algorithm_cls, ECC(), n_iters, seed=seed, magnitude=3.0) < 5e-3
+
+
+def _gradient_vectors(image):
+    # central-difference gradient (y, x) with the one-pixel boundary set to zero
+    g = np.stack(np.gradient(image.pixels[0]))
+    g[:, [0, -1], :] = 0
+    g[:, :, [0, -1]] = 0
+    return g
+
+
+def _expected_error(residual_cls, image, template):
+    gi, gt = _gradient_vectors(image), _gradient_vectors(template)
+    if residual_cls is GradientImages:
+
+        def regularise(g):
+            norm = np.sqrt((g**2).sum(axis=0))
+            return g / (norm + np.median(norm))
+
+        return (regularise(gi) - regularise(gt)).ravel()
+    phi_i = np.arctan2(gi[0], gi[1])
+    phi_t = np.arctan2(gt[0], gt[1])
+    return np.sin(phi_i - phi_t).ravel()
+
+
+@pytest.mark.parametrize("residual_cls", [GradientImages, GradientCorrelation])
+def test_gradient_residual_error_compares_the_image_with_the_template(residual_cls):
+    # forward compositional gives the steepest descent images of the warped
+    # image: its features used to be stored as the "template" features, so the
+    # error compared the image with itself and was identically zero
+    image, template, source, ground_truth = _scene()
+    transform = DifferentiableAlignmentAffine(source, ground_truth)
+    transform.set_target(PointCloud(ground_truth.points + 1.0))
+    IWxp = image.warp_to_mask(template.mask, transform, warp_landmarks=False)
+    dW_dp = np.rollaxis(transform.d_dp(template.indices()), -1)
+    dW_dp = dW_dp.reshape(dW_dp.shape[:1] + template.shape + dW_dp.shape[-1:])
+    residual = residual_cls()
+    sdi, _ = residual.steepest_descent_images(IWxp, dW_dp)
+    residual.steepest_descent_update(sdi, IWxp, template, inverse=False)
+    expected = _expected_error(residual_cls, IWxp, template)
+    assert np.abs(expected).max() > 0.1
+    assert residual._error_img == pytest.approx(expected, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    "algorithm_cls", [ForwardAdditive, ForwardCompositional, InverseCompositional]
+)
+@pytest.mark.parametrize("residual_cls", [GradientImages, GradientCorrelation])
+def test_gradient_residuals_recover_a_known_affine_warp(algorithm_cls, residual_cls):
+    # forward compositional used to stop after one iteration without moving and
+    # forward additive ignored the template and drifted away
+    assert _fit(algorithm_cls, residual_cls(), n_iters=10) < 0.05
+
+
+@pytest.mark.parametrize("residual_cls", [GradientImages, GradientCorrelation])
+def test_gradient_residuals_forward_additive_steps_match_forward_compositional(
+    residual_cls,
+):
+    # for an affine warp a change dp of the forward additive parameters moves the
+    # warped image by (dW/dx)^-1 dW/dp dp in the template frame, so FA must take
+    # the same steps as FC. FA used to differentiate the warped image gradient in
+    # template coordinates and multiply it by dW/dp, missing (dW/dx)^-1
+    image, template, source, ground_truth = _scene(scale=1.3, angle=0.5)
+    initial = PointCloud(ground_truth.points + np.random.RandomState(0).randn(4, 2))
+    shapes = []
+    for algorithm_cls in [ForwardAdditive, ForwardCompositional]:
+        transform = DifferentiableAlignmentAffine(source, source)
+        algorithm = algorithm_cls(template, transform, residual_cls())
+        algorithm.run(image, initial, max_iters=3)
+        shapes.append(transform.apply(source.points))
+    assert shapes[0] == pytest.approx(shapes[1], abs=1e-8)
