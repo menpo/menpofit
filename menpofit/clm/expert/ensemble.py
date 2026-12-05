@@ -147,12 +147,15 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
     @property
     def padded_size(self) -> tuple[Any, ...]:
         r"""
-        Returns the convolution pad size, i.e. ``floor(1.5 * patch_shape - 1)``.
+        Returns the convolution pad size, i.e. ``2 * patch_shape - 1``: the
+        size of the full linear convolution of a patch with a filter of the
+        same shape, so that the response computed through the FFT does not
+        wrap around.
 
         :type: (`int`, `int`)
         """
-        pad_size = np.floor(1.5 * np.asarray(self.patch_shape) - 1).astype(int)
-        return tuple(pad_size)
+        pad_size = 2 * np.asarray(self.patch_shape) - 1
+        return tuple(int(s) for s in pad_size)
 
     @property
     def search_shape(self) -> tuple[int, int]:
