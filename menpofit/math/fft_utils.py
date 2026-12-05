@@ -147,25 +147,28 @@ def _fft_convolve(
             "mode={}, is not supported. The only supported "
             "modes are: 'full', 'same' and 'valid'.".format(mode)
         )
-    x_shape = np.asarray(x.shape[-2:])
+    # shapes as (rows, columns) of python ints
+    xh, xw = int(x.shape[-2]), int(x.shape[-1])
     if fft_filter:
         # the filter is given on the frequency domain: its spatial shape is
         # only known if the caller says so
-        ext_shape = np.asarray(f.shape[-2:])
+        eh, ew = int(f.shape[-2]), int(f.shape[-1])
         fft_ext_f = f
     else:
-        filter_shape = f.shape[-2:]
+        filter_shape = (int(f.shape[-2]), int(f.shape[-1]))
         # linear convolution needs x + f - 1 samples per axis to avoid wrapping
-        ext_shape = x_shape + np.asarray(filter_shape) - 1
-        fft_ext_f = fft2(pad(f, ext_shape))
+        eh, ew = xh + filter_shape[0] - 1, xw + filter_shape[1] - 1
+        fft_ext_f = fft2(pad(f, (eh, ew)))
 
     # extend image and compute the extended convolution in the Fourier domain
-    ext_x = pad(x, ext_shape, boundary=boundary)
+    ext_x = pad(x, (eh, ew), boundary=boundary)
     ext_c = np.real(ifft2(reduce(fft_ext_f * fft2(ext_x))))
 
-    # offset of the image inside the extended grid (`pad` puts the odd extra
-    # sample before the image)
-    x_offset = ext_shape - x_shape - (ext_shape - x_shape) // 2
+    def offset(ext: int, size: int) -> int:
+        # offset of an array of the given size centred by `pad` in ext samples
+        # (`pad` puts the odd extra sample before the array)
+        return ext - size - (ext - size) // 2
+
     if filter_shape is None:
         if mode != "same":
             raise ValueError(
@@ -173,27 +176,26 @@ def _fft_convolve(
                     mode
                 )
             )
-        # an odd filter centred with `pad` has its centre tap at ext_shape // 2
-        f_shape = None
-        anchor = ext_shape // 2
+        # an odd filter centred with `pad` has its centre tap at ext // 2
+        fh, fw = 1, 1  # unused below: 'same' only
+        anchor_h, anchor_w = eh // 2, ew // 2
     else:
-        f_shape = np.asarray(filter_shape)
-        f_offset = ext_shape - f_shape - (ext_shape - f_shape) // 2
+        fh, fw = int(filter_shape[0]), int(filter_shape[1])
         # the tap that scipy's 'same' mode aligns with each output pixel
-        anchor = f_offset + (f_shape - 1) // 2
+        anchor_h = offset(eh, fh) + (fh - 1) // 2
+        anchor_w = offset(ew, fw) + (fw - 1) // 2
     # rotate so that index 0 is the output aligned with x[0, 0] in 'same' mode
-    ext_c = np.roll(ext_c, tuple(-(x_offset + anchor)), axis=(-2, -1))
+    shift = (-(offset(eh, xh) + anchor_h), -(offset(ew, xw) + anchor_w))
+    ext_c = np.roll(ext_c, shift, axis=(-2, -1))
 
     if mode == "same":
-        return ext_c[..., : x_shape[0], : x_shape[1]]
-    assert f_shape is not None
+        return ext_c[..., :xh, :xw]
     # rotate back to the start of the 'full' convolution
-    ext_c = np.roll(ext_c, tuple((f_shape - 1) // 2), axis=(-2, -1))
+    ext_c = np.roll(ext_c, ((fh - 1) // 2, (fw - 1) // 2), axis=(-2, -1))
     if mode == "full":
-        full_shape = x_shape + f_shape - 1
-        return ext_c[..., : full_shape[0], : full_shape[1]]
+        return ext_c[..., : xh + fh - 1, : xw + fw - 1]
     # valid
-    return ext_c[..., f_shape[0] - 1 : x_shape[0], f_shape[1] - 1 : x_shape[1]]
+    return ext_c[..., fh - 1 : xh, fw - 1 : xw]
 
 
 @ndconvolution
@@ -302,6 +304,7 @@ def fft_convolve2d_sum(
     """
 
     def reduce(a: NDArray[Any]) -> NDArray[Any]:
-        return a.sum(axis=axis, keepdims=keepdims)
+        summed: NDArray[Any] = np.sum(a, axis=axis)
+        return np.expand_dims(summed, axis) if keepdims else summed
 
     return _fft_convolve(x, f, mode, boundary, fft_filter, filter_shape, reduce)
