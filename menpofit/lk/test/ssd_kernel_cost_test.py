@@ -8,11 +8,14 @@ from menpofit.lk.residual import SSD, FourierSSD
 from menpofit.transform import DifferentiableAlignmentAffine
 
 
-def _first_cost(residual, shape, seed=0):
-    # one inverse compositional iteration from the identity warp: the cost is
-    # that of the error image - template
+def _first_cost(residual, shape, seed=0, margin=2):
+    # one inverse compositional iteration with the template's grid placed
+    # `margin` pixels inside a larger image: every sample lands on an interior
+    # pixel, so the warped image is that image patch whatever the rounding of
+    # the alignment (a sample a hair past the last row or column of the image
+    # is outside it and reads zero), and the cost is that of patch - template
     rng = np.random.RandomState(seed)
-    image = Image(rng.randn(2, *shape))
+    image = Image(rng.randn(2, shape[0] + 2 * margin, shape[1] + 2 * margin))
     template = MaskedImage(rng.randn(2, *shape))
     corners = PointCloud(
         np.array(
@@ -27,10 +30,11 @@ def _first_cost(residual, shape, seed=0):
     )
     transform = DifferentiableAlignmentAffine(corners, corners)
     result = InverseCompositional(template, transform, residual).run(
-        image, corners, max_iters=1, return_costs=True
+        image, PointCloud(corners.points + margin), max_iters=1, return_costs=True
     )
+    patch = image.pixels[:, margin : margin + shape[0], margin : margin + shape[1]]
     assert result.costs is not None
-    return result.costs[0], image.pixels - template.pixels
+    return result.costs[0], patch - template.pixels
 
 
 @pytest.mark.parametrize("residual_cls", [SSD, FourierSSD])
