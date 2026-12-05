@@ -103,15 +103,72 @@ class DifferentiablePiecewiseAffine(PiecewiseAffine, DL, DX):
             ``j``'th dimension of the ``i``'th point experiences due to a first
             order change in the ``k``'th dimension.
 
-            It may be the case that the Jacobian is constant across space -
-            in this case axis zero may have length ``1`` to allow for
-            broadcasting.
+            Inside a triangle this is the linear part of the triangle's affine
+            map. The warp is not differentiable on the edges between
+            triangles: a point on an edge takes the triangle it is assigned to,
+            and a point at a source vertex takes the mean of the linear parts
+            of the triangles that share the vertex (Matthews and Baker's
+            convention for composing piecewise affine warps).
 
         Raises
         ------
         TriangleContainmentError:
             If any point is outside any triangle of this PWA.
         """
-        # TODO check for position and return true d_dx (see docstring)
-        # for the time being we assume the points are on the source landmarks
-        return np.eye(2, 2)[None, ...]
+        linear, vertex_mean = self._linear_parts()
+        if points.shape == self.source.points.shape and np.array_equal(
+            points, self.source.points
+        ):
+            # the source's vertices (what composition asks for): no need to find them in the triangles, which
+            # would also replace the cache of where the points the warp is applied to are
+            return vertex_mean
+        tri_index, alpha, beta = self.index_alpha_beta(points)
+        d_dx = linear[tri_index]
+        # the points at a vertex of their triangle (a barycentric coordinate of 1, up to rounding)
+        weights = np.stack([1 - alpha - beta, alpha, beta], axis=1)
+        corner = np.argmax(weights, axis=1)
+        at_vertex = weights[np.arange(len(corner)), corner] > 1 - 1e-9
+        vertex = self.trilist[tri_index[at_vertex], corner[at_vertex]]
+        d_dx[at_vertex] = vertex_mean[vertex]
+        return d_dx
+
+    def _linear_parts(self) -> tuple[NDArray[Any], NDArray[Any]]:
+        # the linear part of each triangle's affine map from source to target, T S^-1 with S and T the
+        # matrices of the triangle's edge vectors from its first vertex, (n_tris, 2, 2); and its mean over the
+        # triangles that share each vertex, (n_points, 2, 2). Triangles with no area map nothing and are left
+        # out of the means.
+        S_inv, vertex_mean_of = self._source_parts()
+        tgt = self.target.points[self.trilist]
+        T = np.stack([tgt[:, 1] - tgt[:, 0], tgt[:, 2] - tgt[:, 0]], axis=2)
+        linear = T @ S_inv
+        vertex_mean = (vertex_mean_of @ linear.reshape(len(linear), 4)).reshape(
+            -1, 2, 2
+        )
+        return linear, vertex_mean
+
+    def _source_parts(self) -> tuple[NDArray[Any], Any]:
+        # what depends only on the (immutable) source, computed once: each triangle's S^-1 (zero for a triangle
+        # with no area) and the sparse (n_points, n_tris) matrix that averages over the triangles at each vertex
+        cached = getattr(self, "_source_parts_cache", None)
+        if cached is None:
+            from scipy.sparse import csr_matrix
+
+            src = self.source.points[self.trilist]
+            S = np.stack([src[:, 1] - src[:, 0], src[:, 2] - src[:, 0]], axis=2)
+            det = S[:, 0, 0] * S[:, 1, 1] - S[:, 0, 1] * S[:, 1, 0]
+            has_area = np.abs(det) > 1e-12 * np.abs(S).max(axis=(1, 2)) ** 2
+            S_inv = np.zeros_like(S)
+            S_inv[has_area] = np.linalg.inv(S[has_area])
+            triangles = np.flatnonzero(has_area)
+            vertices = self.trilist[triangles].ravel()
+            incidence = csr_matrix(
+                (np.ones(len(vertices)), (vertices, np.repeat(triangles, 3))),
+                shape=(self.n_points, len(self.trilist)),
+            )
+            count = np.asarray(incidence.sum(axis=1)).ravel()
+            cached = (
+                S_inv,
+                csr_matrix(incidence.multiply(1 / np.maximum(count, 1)[:, None])),
+            )
+            self._source_parts_cache = cached
+        return cached

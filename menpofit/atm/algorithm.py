@@ -107,6 +107,40 @@ class ATMLucasKanadeLinearInterface(
     `menpofit.atm.LinearATM` and `menpofit.atm.LinearMaskedATM`.
     """
 
+    def compose_warp(self, dp: NDArray[Any], inverse: bool) -> None:
+        r"""
+        Updates the parameters additively: a linear ATM's shape model gives the
+        dense points of the warp directly, so there is no warp to compose with.
+
+        Parameters
+        ----------
+        dp : ``(n_params,)`` `ndarray`
+            The increment of the parameters.
+        inverse : `bool`
+            Whether the increment is of an inverse compositional algorithm,
+            whose parameters move by ``-dp``.
+        """
+        self.transform._from_vector_inplace(
+            self.transform.as_vector() + (-dp if inverse else dp)
+        )
+
+    def parameter_jacobian(self, inverse: bool) -> NDArray[Any]:
+        r"""
+        The first order change of the parameters per unit of the increment:
+        plus or minus the identity, as the update is additive.
+
+        Parameters
+        ----------
+        inverse : `bool`
+            Whether the parameters move by ``-dp``.
+
+        Returns
+        -------
+        K : ``(n_params, n_params)`` `ndarray`
+        """
+        identity = np.eye(self.transform.n_parameters)
+        return -identity if inverse else identity
+
     def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters
         self,
         image: Image,
@@ -271,14 +305,17 @@ class LucasKanade(object):
         # no prior on the global (similarity) parameters, which place the shape in the image (as the CLMs have)
         self.s2_inv_L = np.hstack((np.zeros(self.n - len(L)), s2 / L))
 
-    #: whether the warp is composed with the inverse of the increment (p - dp), not with it (p + dp)
+    #: whether the warp is composed with the inverse of the increment, not with it
     _inverse_composition = False
 
     def _map_shape_parameters(self) -> NDArray[Any]:
-        # The shape parameters as the MAP solution of the increment takes them: it solves for dp with the prior on
-        # the parameters after the update, p + dp, which for an inverse composition (p - dp) is that of -p.
-        p = self.transform.as_vector()
-        return -p if self._inverse_composition else p
+        # the current shape parameters: the MAP solution of the increment has the prior on those after the update
+        return self.transform.as_vector()
+
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        # K, the first order change of the parameters per unit of the increment: the parameters after the update
+        # are p + K dp
+        return self.interface.parameter_jacobian(inverse=self._inverse_composition)
 
 
 class Compositional(LucasKanade):
@@ -416,14 +453,19 @@ class ForwardCompositional(Compositional):
         # solve for increments on the shape parameters
         if map_inference:
             return self.interface.solve_shape_map(
-                JJ_m, J_m, self.e_m, self.s2_inv_L, self._map_shape_parameters()
+                JJ_m,
+                J_m,
+                self.e_m,
+                self.s2_inv_L,
+                self._map_shape_parameters(),
+                K=self._map_parameter_jacobian(),
             )
         else:
             return self.interface.solve_shape_ml(JJ_m, J_m, self.e_m)
 
     def _update_warp(self) -> None:
         # update warp based on forward composition
-        self.transform._from_vector_inplace(self.transform.as_vector() + self.dp)
+        self.interface.compose_warp(self.dp, inverse=False)
 
     def __str__(self) -> str:
         return "Forward Compositional Algorithm"
@@ -457,13 +499,14 @@ class InverseCompositional(Compositional):
                 self.e_m,
                 self.s2_inv_L,
                 self._map_shape_parameters(),
+                K=self._map_parameter_jacobian(),
             )
         else:
             return -self.pinv_J_m.dot(self.e_m)
 
     def _update_warp(self) -> None:
         # update warp based on inverse composition
-        self.transform._from_vector_inplace(self.transform.as_vector() - self.dp)
+        self.interface.compose_warp(self.dp, inverse=True)
 
     def __str__(self) -> str:
         return "Inverse Compositional Algorithm"
