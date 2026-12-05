@@ -5,6 +5,7 @@ from typing import Any, TYPE_CHECKING
 from scipy.sparse import bsr_matrix
 
 import numpy as np
+from scipy.linalg import lu_factor, lu_solve
 
 from menpo.feature import gradient as fast_gradient
 from menpo.image import Image
@@ -474,10 +475,11 @@ class Inverse(GaussNewton):
         J_a = self.interface.steepest_descent_images(nabla_a, ds_dp)
         # transposed appearance jacobian and precision dot product
         self._J_a_T_Q_a = self.interface.J_a_T_Q_a(J_a, self.Q_a)
-        # compute hessian inverse
+        # compute and factorise the hessian (LU: the appearance GMRF
+        # precision is not guaranteed to be positive definite)
         self._H_s = self.interface.H_s()
         H = self._J_a_T_Q_a.dot(J_a) + self._H_s
-        self._inv_H = np.linalg.inv(H)
+        self._H_factor = lu_factor(H)
 
     def _algorithm_str(self) -> str:
         return "Inverse Gauss-Newton"
@@ -562,7 +564,7 @@ class Inverse(GaussNewton):
             # compute gauss-newton parameter updates
             b = self._J_a_T_Q_a.dot(self.e_m)
             b += self._deformation_gradient(self.interface.deformation_residual())
-            dp = self._inv_H.dot(b)
+            dp = lu_solve(self._H_factor, b)
 
             # update warp
             s_k = self.transform.target.points
