@@ -321,7 +321,7 @@ class MeanTemplateGaussNewton(MeanTemplate):
         n_iterations: int = 3,
         compute_error: Callable[..., float] = euclidean_bb_normalised_error,
         alpha: float = 0,
-        alpha2: int = 0,
+        alpha2: float = 0,
         bias: bool = True,
     ) -> None:
         super(MeanTemplateGaussNewton, self).__init__(
@@ -452,7 +452,7 @@ class ProjectOutGaussNewton(ProjectOut):
         n_iterations: int = 3,
         compute_error: Callable[..., float] = euclidean_bb_normalised_error,
         alpha: float = 0,
-        alpha2: int = 0,
+        alpha2: float = 0,
         bias: bool = True,
     ) -> None:
         super(ProjectOutGaussNewton, self).__init__(
@@ -578,7 +578,7 @@ class AppearanceWeightsGaussNewton(AppearanceWeights):
         n_iterations: int = 3,
         compute_error: Callable[..., float] = euclidean_bb_normalised_error,
         alpha: float = 0,
-        alpha2: int = 0,
+        alpha2: float = 0,
         bias: bool = True,
     ) -> None:
         super(AppearanceWeightsGaussNewton, self).__init__(
