@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
-class DifferentiableThinPlateSplines(ThinPlateSplines, DL, DX):  # ty: ignore[incompatible-method-override]  # menpo's pseudoinverse gives the base transform, not Self
+class DifferentiableThinPlateSplines(ThinPlateSplines, DL, DX):
     r"""
     The Thin Plate Splines (TPS) alignment between 2D `source` and `target`
     landmarks. The transform can compute its own derivative with respect to
