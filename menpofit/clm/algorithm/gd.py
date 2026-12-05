@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, TYPE_CHECKING
 
 import numpy as np
+from scipy.linalg import cho_factor, cho_solve
 
 from menpofit.base import build_grid
 from menpofit.fitter import raise_costs_warning
@@ -67,11 +68,12 @@ class GradientDescentCLMAlgorithm(object):
         # Compute Jacobian
         J = np.rollaxis(self.transform.d_dp(None), -1, 1)
         self.J = J.reshape((-1, J.shape[-1]))
-        # Compute inverse Hessian
+        # Compute Hessian
         self.JJ = self.J.T.dot(self.J)
         # Compute Jacobian pseudo-inverse
         self.pinv_J = np.linalg.solve(self.JJ, self.J.T)
-        self.inv_JJ_prior = np.linalg.inv(self.JJ + np.diag(self.rho2_inv_L))
+        # Factorise the Hessian with the shape prior (symmetric positive definite)
+        self.JJ_prior_factor = cho_factor(self.JJ + np.diag(self.rho2_inv_L))
 
 
 class ActiveShapeModel(GradientDescentCLMAlgorithm):
@@ -217,7 +219,7 @@ class ActiveShapeModel(GradientDescentCLMAlgorithm):
             # Solve for increments on the shape parameters
             if map_inference:
                 Je = self.rho2_inv_L * self.transform.as_vector() - self.J.T.dot(error)
-                dp = -self.inv_JJ_prior.dot(Je)
+                dp = -cho_solve(self.JJ_prior_factor, Je)
             else:
                 dp = self.pinv_J.dot(error)
 
@@ -371,7 +373,7 @@ class RegularisedLandmarkMeanShift(GradientDescentCLMAlgorithm):
             # Solve for increments on the shape parameters
             if map_inference:
                 Je = self.rho2_inv_L * self.transform.as_vector() - self.J.T.dot(error)
-                dp = -self.inv_JJ_prior.dot(Je)
+                dp = -cho_solve(self.JJ_prior_factor, Je)
             else:
                 dp = self.pinv_J.dot(error)
 
