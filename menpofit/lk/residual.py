@@ -255,8 +255,7 @@ class SSD(Residual):
         # gradient: dims x ch x h x w
         # dw_dp:    dims x    x h x w x params
         # sdi:             ch x h x w x params
-        a = nabla[..., None] * dW_dp[:, None, ...]
-        sdi = a.sum(axis=0)
+        sdi = np.einsum("dc...,d...p->c...p", nabla, dW_dp)
 
         if self._kernel is None:
             # reshape steepest descent images
@@ -427,8 +426,7 @@ class FourierSSD(Residual):
         # gradient: dims x ch x h x w
         # dw_dp:    dims x    x h x w x params
         # sdi:             ch x h x w x params
-        a = nabla[..., None] * dW_dp[:, None, ...]
-        sdi = a.sum(axis=0)
+        sdi = np.einsum("dc...,d...p->c...p", nabla, dW_dp)
 
         # compute steepest descent images fft
         # fft_sdi:  ch x h x w x params
@@ -616,8 +614,7 @@ class ECC(Residual):
         # gradient: dims x ch x pixels
         # dw_dp:    dims x    x pixels x params
         # sdi:             ch x pixels x params
-        a = grad_pixels[..., None] * dW_dp[:, None, ...]
-        sdi = a.sum(axis=0)
+        sdi = np.einsum("dc...,d...p->c...p", grad_pixels, dW_dp)
 
         # reshape steepest descent images
         # sdi: (ch x pixels) x params
@@ -658,7 +655,8 @@ class ECC(Residual):
             H = sdi.T.dot(sdi)
         else:
             H = sdi.T.dot(sdi2)
-        self._H_inv = scipy.linalg.inv(H)
+        # Cholesky factor of the Gauss-Newton Hessian, used to apply H^-1
+        self._H_factor = scipy.linalg.cho_factor(H)
         return H
 
     def steepest_descent_update(
@@ -742,7 +740,8 @@ class ECC(Residual):
         # lin - lambda ref, for the linearised vector lin (lin + G dp) and the one it is correlated with, ref
         G_lin = sdi.T.dot(lin)
         G_ref = sdi.T.dot(ref)
-        H_inv_G_lin = np.dot(self._H_inv, G_lin)
+        H_inv_G_lin = scipy.linalg.cho_solve(self._H_factor, G_lin)
+        H_inv_G_ref = scipy.linalg.cho_solve(self._H_factor, G_ref)
 
         # lambda = (|lin|^2 - lin P lin) / (ref lin - ref P lin)
         lin_P_lin = np.dot(G_lin, H_inv_G_lin)
@@ -754,7 +753,7 @@ class ECC(Residual):
         if den > 0:
             l = num / den
         else:
-            ref_P_ref = np.dot(G_ref, np.dot(self._H_inv, G_ref))
+            ref_P_ref = np.dot(G_ref, H_inv_G_ref)
             l1 = np.sqrt(lin_P_lin / ref_P_ref)
             l2 = -den / ref_P_ref
             l = np.maximum(l1, l2)
