@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import Any, TYPE_CHECKING
 
 import numpy as np
-from numpy.fft import fft2, ifft2, ifftshift
+from numpy.fft import fft2, ifft2
 
-from menpofit.math.fft_utils import pad, crop
+from menpofit.math.fft_utils import pad
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -94,12 +94,8 @@ def mosse(
     # reshape extended filter to extended image shape
     fft_ext_f = fft_ext_f.reshape((k, ext_h, ext_w))
 
-    # compute extended filter inverse fft
-    filt = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
-
-    if crop_filter:
-        # crop extended filter to match desired response shape
-        filt = crop(filt, y_shape)
+    # spatial filter, cropped to the desired response shape if required
+    filt = _spatial_filter(fft_ext_f, y_shape if crop_filter else ext_shape)
 
     return filt, sXY, sXX
 
@@ -206,12 +202,8 @@ def imosse(
     # reshape extended filter to extended image shape
     fft_ext_f = fft_ext_f.reshape((k, ext_h, ext_w))
 
-    # compute filter inverse fft
-    filt = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
-
-    if crop_filter:
-        # crop extended filter to match desired response shape
-        filt = crop(filt, y_shape)
+    # spatial filter, cropped to the desired response shape if required
+    filt = _spatial_filter(fft_ext_f, y_shape if crop_filter else ext_shape)
 
     return filt, sXY, sXX
 
@@ -299,12 +291,8 @@ def mccf(
     # filter
     fft_ext_f = _solve_per_frequency(sXX, sXY, l)
 
-    # compute filter inverse fft
-    filt = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
-
-    if crop_filter:
-        # crop extended filter to match desired response shape
-        filt = crop(filt, y_shape)
+    # spatial filter, cropped to the desired response shape if required
+    filt = _spatial_filter(fft_ext_f, y_shape if crop_filter else ext_shape)
 
     return filt, sXY, sXX
 
@@ -415,13 +403,38 @@ def imccf(
     # filter
     fft_ext_f = _solve_per_frequency(sXX, sXY, l)
 
-    # compute filter inverse fft
-    filt = np.real(ifftshift(ifft2(fft_ext_f), axes=(-2, -1)))
-    if crop_filter:
-        # crop extended filter to match desired response shape
-        filt = crop(filt, y_shape)
+    # spatial filter, cropped to the desired response shape if required
+    filt = _spatial_filter(fft_ext_f, y_shape if crop_filter else ext_shape)
 
     return filt, sXY, sXX
+
+
+def _spatial_filter(fft_ext_f: NDArray[Any], shape: tuple[int, int]) -> NDArray[Any]:
+    r"""
+    Returns the spatial filter of the given shape from its extended frequency
+    domain form: the lags ``-(shape - 1) // 2`` to ``shape // 2`` per axis,
+    with lag zero at index ``(shape - 1) // 2``. That is the centre that
+    ``scipy.signal.convolve(x, f, mode='same')`` (and the CLM experts)
+    convolve with, so a patch centred on the landmark gives a response
+    centred where the desired response is, for odd and even shapes.
+
+    Parameters
+    ----------
+    fft_ext_f : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The extended filter in the frequency domain.
+    shape : (`int`, `int`)
+        The shape of the spatial filter, at most ``(ext_h, ext_w)``.
+
+    Returns
+    -------
+    f : ``(n_channels, shape[0], shape[1])`` `ndarray`
+        The spatial filter.
+    """
+    # lag zero is at index 0 of the inverse fft
+    filt = np.real(ifft2(fft_ext_f))
+    centre = ((shape[0] - 1) // 2, (shape[1] - 1) // 2)
+    filt = np.roll(filt, centre, axis=(-2, -1))
+    return filt[..., : shape[0], : shape[1]]
 
 
 def _solve_per_frequency(

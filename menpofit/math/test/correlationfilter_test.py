@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from numpy.fft import fft2, ifft2, ifftshift
+from numpy.fft import fft2, ifft2
 
 from menpofit.math.correlationfilter import imccf, imosse, mccf, mosse
 from menpofit.math.fft_utils import pad
@@ -26,7 +26,9 @@ def _mccf_closed_form(X, y, l):
             x = Xh[:, :, u, v]
             A = x.conj().T @ x + l * np.eye(k)
             f[:, u, v] = np.linalg.solve(A, x.conj().sum(axis=0) * yh[u, v])
-    return np.real(ifftshift(ifft2(f), axes=(-2, -1)))
+    # lag zero at index (ext - 1) // 2, the centre of a 'same' convolution
+    centre = ((ext[0] - 1) // 2, (ext[1] - 1) // 2)
+    return np.roll(np.real(ifft2(f)), centre, axis=(-2, -1))
 
 
 def test_mccf_matches_the_per_frequency_closed_form():
