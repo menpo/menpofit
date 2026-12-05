@@ -281,8 +281,7 @@ class SSD(Residual):
         # gradient: dims x ch x h x w
         # dw_dp:    dims x    x h x w x params
         # sdi:             ch x h x w x params
-        a = nabla[..., None] * dW_dp[:, None, ...]
-        sdi = a.sum(axis=0)
+        sdi = np.einsum("dc...,d...p->c...p", nabla, dW_dp)
 
         if self._kernel is None:
             # reshape steepest descent images
@@ -459,8 +458,7 @@ class FourierSSD(Residual):
         # gradient: dims x ch x h x w
         # dw_dp:    dims x    x h x w x params
         # sdi:             ch x h x w x params
-        a = nabla[..., None] * dW_dp[:, None, ...]
-        sdi = a.sum(axis=0)
+        sdi = np.einsum("dc...,d...p->c...p", nabla, dW_dp)
 
         # compute steepest descent images fft
         # fft_sdi:  ch x h x w x params
@@ -654,8 +652,7 @@ class ECC(Residual):
         # gradient: dims x ch x pixels
         # dw_dp:    dims x    x pixels x params
         # sdi:             ch x pixels x params
-        a = grad_pixels[..., None] * dW_dp[:, None, ...]
-        sdi = a.sum(axis=0)
+        sdi = np.einsum("dc...,d...p->c...p", grad_pixels, dW_dp)
 
         # reshape steepest descent images
         # sdi: (ch x pixels) x params
@@ -696,7 +693,8 @@ class ECC(Residual):
             H = sdi.T.dot(sdi)
         else:
             H = sdi.T.dot(sdi2)
-        self._H_inv = scipy.linalg.inv(H)
+        # Cholesky factor of the Gauss-Newton Hessian, used to apply H^-1
+        self._H_factor = scipy.linalg.cho_factor(H)
         return H
 
     def steepest_descent_update(
@@ -740,16 +738,18 @@ class ECC(Residual):
 
         Gt = sdi.T.dot(self._normalised_template)
         Gw = sdi.T.dot(self._normalised_IWxp)
+        H_inv_Gt = scipy.linalg.cho_solve(self._H_factor, Gt)
+        H_inv_Gw = scipy.linalg.cho_solve(self._H_factor, Gw)
 
         # Calculate the numerator
         IWxp_norm = scipy.linalg.norm(self._normalised_IWxp)
         num1 = IWxp_norm**2
-        num2 = np.dot(Gw.T, np.dot(self._H_inv, Gw))
+        num2 = np.dot(Gw, H_inv_Gw)
         num = num1 - num2
 
         # Calculate the denominator
         den1 = np.dot(self._normalised_template, self._normalised_IWxp)
-        den2 = np.dot(Gt.T, np.dot(self._H_inv, Gw))
+        den2 = np.dot(Gt, H_inv_Gw)
         den = den1 - den2
 
         # Calculate lambda to choose the step size
@@ -757,7 +757,7 @@ class ECC(Residual):
         if den > 0:
             l = num / den
         else:
-            den3 = np.dot(Gt.T, np.dot(self._H_inv, Gt))
+            den3 = np.dot(Gt, H_inv_Gt)
             l1 = np.sqrt(num2 / den3)
             l2 = -den / den3
             l = np.maximum(l1, l2)
