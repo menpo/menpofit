@@ -310,7 +310,10 @@ class MeanTemplateGaussNewton(MeanTemplate):
     alpha : `float`, optional
         The regularization parameter.
     alpha2 : `float`, optional
-        The regularization parameter of the Hessian matrix.
+        The regularization parameter of the Hessian matrix ``J J^T``. It is
+        absolute, so it depends on the scale of the features: the default
+        suits pixel features in ``[0, 1]`` and keeps the pseudo-inverse
+        from amplifying the near-zero singular values of ``J``.
     bias : `bool`, optional
         Flag that controls whether to use a bias term.
     """
@@ -321,7 +324,7 @@ class MeanTemplateGaussNewton(MeanTemplate):
         n_iterations: int = 3,
         compute_error: Callable[..., float] = euclidean_bb_normalised_error,
         alpha: float = 0,
-        alpha2: float = 0,
+        alpha2: float = 1e-4,
         bias: bool = True,
     ) -> None:
         super(MeanTemplateGaussNewton, self).__init__(
@@ -441,7 +444,10 @@ class ProjectOutGaussNewton(ProjectOut):
     alpha : `float`, optional
         The regularization parameter.
     alpha2 : `float`, optional
-        The regularization parameter of the Hessian matrix.
+        The regularization parameter of the Hessian matrix ``J J^T``. It is
+        absolute, so it depends on the scale of the features: the default
+        suits pixel features in ``[0, 1]`` and keeps the pseudo-inverse
+        from amplifying the near-zero singular values of ``J``.
     bias : `bool`, optional
         Flag that controls whether to use a bias term.
     """
@@ -452,7 +458,7 @@ class ProjectOutGaussNewton(ProjectOut):
         n_iterations: int = 3,
         compute_error: Callable[..., float] = euclidean_bb_normalised_error,
         alpha: float = 0,
-        alpha2: float = 0,
+        alpha2: float = 1e-4,
         bias: bool = True,
     ) -> None:
         super(ProjectOutGaussNewton, self).__init__(
@@ -567,7 +573,10 @@ class AppearanceWeightsGaussNewton(AppearanceWeights):
     alpha : `float`, optional
         The regularization parameter.
     alpha2 : `float`, optional
-        The regularization parameter of the Hessian matrix.
+        The regularization parameter of the Hessian matrix ``J J^T``. It is
+        absolute, so it depends on the scale of the features: the default
+        suits pixel features in ``[0, 1]`` and keeps the pseudo-inverse
+        from amplifying the near-zero singular values of ``J``.
     bias : `bool`, optional
         Flag that controls whether to use a bias term.
     """
@@ -578,7 +587,7 @@ class AppearanceWeightsGaussNewton(AppearanceWeights):
         n_iterations: int = 3,
         compute_error: Callable[..., float] = euclidean_bb_normalised_error,
         alpha: float = 0,
-        alpha2: float = 0,
+        alpha2: float = 1e-4,
         bias: bool = True,
     ) -> None:
         super(AppearanceWeightsGaussNewton, self).__init__(
