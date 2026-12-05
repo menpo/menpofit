@@ -146,54 +146,39 @@ class ModelDrivenTransform(
 
     def compose_after_from_vector_inplace(self, vector: NDArray[Any]) -> None:
         r"""
-        Composes two transforms together based on the first order approximation
-        proposed in [1].
+        Composes this warp with the warp of the parameters given, to first
+        order: :math:`W(x; p) \leftarrow W(W_0(x; \Delta p); p)`, where
+        :math:`W_0(x; \Delta p)` is the warp of :math:`\Delta p` about the rest
+        shape (the model's mean), where the fitting algorithms linearise it.
+
+        The vertices of the warp's source move by the increment
+        :math:`\frac{\partial s}{\partial p}\Delta p` (the Jacobian of the
+        shape model at rest) and are mapped through this warp, to first order
+        with its spatial Jacobian (for a piecewise affine warp, at a vertex,
+        the mean of its triangles' affine maps, as in [1]). The new parameters
+        are those of the shape model for the moved vertices. To compose with the
+        inverse of an increment, pass its negation.
 
         Parameters
         ----------
         vector : ``(N,)`` `ndarray`
-            Vectorized `ModelDrivenTransform` to be applied **before** self.
-
-        Returns
-        --------
-        transform : `self`
-            self, updated to the result of the composition
+            The increment, a vectorized `ModelDrivenTransform` to be applied
+            **before** self.
 
         References
         ----------
-        .. [1] G. Papandreou and P. Maragos, "Adaptive and Constrained
-            Algorithms for Inverse Compositional Active Appearance Model
-            Fitting", Proceedings of IEEE Conference on Computer Vision and
-            Pattern Recognition (CVPR), 2008.
+        .. [1] I. Matthews and S. Baker, "Active Appearance Models Revisited",
+            International Journal of Computer Vision, 60(2):135-164, 2004.
         """
-        # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = self.pdm.model.mean().points
-
-        # compute:
-        #   - dW/dp when p=0
-        #   - dW/dp when p!=0
-        #   - dW/dx when p!=0 evaluated at the source landmarks
-
-        # dW/dp when p=0 and when p!=0 are the same and simply given by
-        # the Jacobian of the model
-        # (n_points, n_params, n_dims)
-        dW_dp_0 = self.pdm.d_dp(points)
-        # (n_points, n_params, n_dims)
-        dW_dp = dW_dp_0
-
-        # (n_points, n_dims, n_dims)
-        dW_dx = self.transform.d_dx(points)
-
-        # (n_points, n_params, n_dims)
-        dW_dx_dW_dp_0 = np.einsum("ijk, ilk -> eilk", dW_dx, dW_dp_0)
-
-        # (n_params, n_params)
-        J = np.einsum("ijk, ilk -> jl", dW_dp, dW_dx_dW_dp_0)
-        # (n_params, n_params)
-        H = np.einsum("ijk, ilk -> jl", dW_dp, dW_dp)
-        # (n_params, n_params)
-        Jp = np.linalg.solve(H, J)
-        self._from_vector_inplace(self.as_vector() + np.dot(Jp, vector))
+        source = self.transform.source.points
+        # (n_points, n_dims): the increment's displacement of the source's vertices
+        displacement = np.einsum("ipk, p -> ik", self._rest_d_dp(), vector)
+        # (n_points, n_dims, n_dims): this warp's spatial Jacobian at its source's vertices
+        dW_dx = self.transform.d_dx(source)
+        moved = self.target.points + np.einsum("ijk, ik -> ij", dW_dx, displacement)
+        # the shape model fits itself to the moved vertices (once: set_target would fit it twice)
+        self.pdm.set_target(PointCloud(moved))
+        self.transform.set_target(self.target)
 
     @property
     def has_true_inverse(self) -> bool:
@@ -277,9 +262,24 @@ class ModelDrivenTransform(
 
         return dW_dp
 
+    def _rest_d_dp(self) -> NDArray[Any]:
+        # the Jacobian of the shape model at rest (its target the model's mean), where the fitting algorithms
+        # linearise the warp: (n_points, n_params, n_dims). It depends only on the model, so it is computed once.
+        cached = getattr(self, "_rest_jacobian", None)
+        if cached is None:
+            rest = self.pdm.copy()
+            rest.set_target(self.pdm.model.mean())
+            cached = rest.d_dp(None)
+            self._rest_jacobian = cached
+        return cached
+
     def Jp(self) -> NDArray[Any]:
         r"""
-        Compute the parameters' Jacobian, as shown in [1].
+        The parameters' Jacobian of the composition: the first order change in
+        this transform's parameters per unit of the increment composed with it
+        by :meth:`compose_after_from_vector_inplace`, at its current
+        parameters (the least squares fit of the shape model's Jacobian to the
+        moved vertices, as in [1]).
 
         Returns
         -------
@@ -293,35 +293,17 @@ class ModelDrivenTransform(
             Fitting", Proceedings of IEEE Conference on Computer Vision and
             Pattern Recognition (CVPR), 2008.
         """
-        # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = self.pdm.model.mean().points
-
-        # compute:
-        #   - dW/dp when p=0
-        #   - dW/dp when p!=0
-        #   - dW/dx when p!=0 evaluated at the source landmarks
-
-        # dW/dp when p=0 and when p!=0 are the same and simply given by
-        # the Jacobian of the model
-        # (n_points, n_params, n_dims)
-        dW_dp_0 = self.pdm.d_dp(points)
-        # (n_points, n_params, n_dims)
-        dW_dp = dW_dp_0
-
-        # (n_points, n_dims, n_dims)
-        dW_dx = self.transform.d_dx(points)
-
-        # (n_points, n_params, n_dims)
-        dW_dx_dW_dp_0 = np.einsum("ijk, ilk -> eilk", dW_dx, dW_dp_0)
-
-        # (n_params, n_params)
-        J = np.einsum("ijk, ilk -> jl", dW_dp, dW_dx_dW_dp_0)
-        # (n_params, n_params)
-        H = np.einsum("ijk, ilk -> jl", dW_dp, dW_dp)
-        # (n_params, n_params)
-        Jp = np.linalg.solve(H, J)
-
-        return Jp
+        source = self.transform.source.points
+        # (n_points, n_params, n_dims): the moved vertices per unit of each increment parameter
+        moved = np.einsum(
+            "ijk, ipk -> ipj", self.transform.d_dx(source), self._rest_d_dp()
+        )
+        # (n_points, n_params, n_dims): the shape model's Jacobian at the current parameters
+        dX_dp = self.pdm.d_dp(None)
+        n_params = dX_dp.shape[1]
+        A = dX_dp.transpose(0, 2, 1).reshape(-1, n_params)
+        B = moved.transpose(0, 2, 1).reshape(-1, n_params)
+        return np.linalg.lstsq(A, B, rcond=None)[0]
 
 
 # noinspection PyMissingConstructor
@@ -360,148 +342,6 @@ class GlobalMDTransform(ModelDrivenTransform):
         check_model(model, GlobalPDM)
         # Assign attributes
         super(GlobalMDTransform, self).__init__(model, transform_cls, source=source)
-
-    def compose_after_from_vector_inplace(self, vector: NDArray[Any]) -> None:
-        r"""
-        Composes two transforms together based on the first order approximation
-        proposed in [1].
-
-        Parameters
-        ----------
-        vector : ``(N,)`` `ndarray`
-            Vectorized `ModelDrivenTransform` to be applied **before** self.
-
-        Returns
-        --------
-        transform : `self`
-            self, updated to the result of the composition
-
-        References
-        ----------
-        .. [1] G. Papandreou and P. Maragos, "Adaptive and Constrained
-            Algorithms for Inverse Compositional Active Appearance Model
-            Fitting", Proceedings of IEEE Conference on Computer Vision and
-            Pattern Recognition (CVPR), 2008.
-        """
-        # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = self.pdm.model.mean().points
-
-        # compute:
-        #   - dW/dp when p=0
-        #   - dW/dp when p!=0
-        #   - dW/dx when p!=0 evaluated at the source landmarks
-
-        # dW/dq when p=0 and when p!=0 are the same and given by the
-        # Jacobian of the global transform evaluated at the mean of the
-        # model
-        # (n_points, n_global_params, n_dims)
-        dW_dq = self.pdm._global_transform_d_dp(points)
-
-        # dW/db when p=0, is the Jacobian of the model
-        # (n_points, n_weights, n_dims)
-        dW_db_0 = PDM.d_dp(self.pdm, points)
-
-        # dW/dp when p=0, is simply the concatenation of the previous
-        # two terms
-        # (n_points, n_params, n_dims)
-        dW_dp_0 = np.hstack((dW_dq, dW_db_0))
-
-        # by application of the chain rule dW_db when p!=0,
-        # is the Jacobian of the global transform wrt the points times
-        # the Jacobian of the model: dX(S)/db = dX/dS *  dS/db
-        # (n_points, n_dims, n_dims)
-        dW_dS = self.pdm.global_transform.d_dx(points)
-        # (n_points, n_weights, n_dims)
-        dW_db = np.einsum("ilj, idj -> idj", dW_dS, dW_db_0)
-
-        # dW/dp is simply the concatenation of dW_dq with dW_db
-        # (n_points, n_params, n_dims)
-        dW_dp = np.hstack((dW_dq, dW_db))
-
-        # dW/dx is the jacobian of the transform evaluated at the source
-        # landmarks
-        # (n_points, n_dims, n_dims)
-        dW_dx = self.transform.d_dx(points)
-
-        # (n_points, n_params, n_dims)
-        dW_dx_dW_dp_0 = np.einsum("ijk, ilk -> ilk", dW_dx, dW_dp_0)
-
-        # (n_params, n_params)
-        J = np.einsum("ijk, ilk -> jl", dW_dp, dW_dx_dW_dp_0)
-        # (n_params, n_params)
-        H = np.einsum("ijk, ilk -> jl", dW_dp, dW_dp)
-        # (n_params, n_params)
-        Jp = np.linalg.solve(H, J)
-
-        self._from_vector_inplace(self.as_vector() + np.dot(Jp, vector))
-
-    def Jp(self) -> NDArray[Any]:
-        r"""
-        Compute the parameters' Jacobian, as shown in [1].
-
-        Returns
-        -------
-        Jp : ``(n_params, n_params)`` `ndarray`
-            The parameters' Jacobian.
-
-        References
-        ----------
-        .. [1] G. Papandreou and P. Maragos, "Adaptive and Constrained
-            Algorithms for Inverse Compositional Active Appearance Model
-            Fitting", Proceedings of IEEE Conference on Computer Vision and
-            Pattern Recognition (CVPR), 2008.
-        """
-        # the incremental warp is always evaluated at p=0, ie the mean shape
-        points = self.pdm.model.mean().points
-
-        # compute:
-        #   - dW/dp when p=0
-        #   - dW/dp when p!=0
-        #   - dW/dx when p!=0 evaluated at the source landmarks
-
-        # dW/dq when p=0 and when p!=0 are the same and given by the
-        # Jacobian of the global transform evaluated at the mean of the
-        # model
-        # (n_points, n_global_params, n_dims)
-        dW_dq = self.pdm._global_transform_d_dp(points)
-
-        # dW/db when p=0, is the Jacobian of the model
-        # (n_points, n_weights, n_dims)
-        dW_db_0 = PDM.d_dp(self.pdm, points)
-
-        # dW/dp when p=0, is simply the concatenation of the previous
-        # two terms
-        # (n_points, n_params, n_dims)
-        dW_dp_0 = np.hstack((dW_dq, dW_db_0))
-
-        # by application of the chain rule dW_db when p!=0,
-        # is the Jacobian of the global transform wrt the points times
-        # the Jacobian of the model: dX(S)/db = dX/dS *  dS/db
-        # (n_points, n_dims, n_dims)
-        dW_dS = self.pdm.global_transform.d_dx(points)
-        # (n_points, n_weights, n_dims)
-        dW_db = np.einsum("ilj, idj -> idj", dW_dS, dW_db_0)
-
-        # dW/dp is simply the concatenation of dW_dq with dW_db
-        # (n_points, n_params, n_dims)
-        dW_dp = np.hstack((dW_dq, dW_db))
-
-        # dW/dx is the jacobian of the transform evaluated at the source
-        # landmarks
-        # (n_points, n_dims, n_dims)
-        dW_dx = self.transform.d_dx(points)
-
-        # (n_points, n_params, n_dims)
-        dW_dx_dW_dp_0 = np.einsum("ijk, ilk -> ilk", dW_dx, dW_dp_0)
-
-        # (n_params, n_params)
-        J = np.einsum("ijk, ilk -> jl", dW_dp, dW_dx_dW_dp_0)
-        # (n_params, n_params)
-        H = np.einsum("ijk, ilk -> jl", dW_dp, dW_dp)
-        # (n_params, n_params)
-        Jp = np.linalg.solve(H, J)
-
-        return Jp
 
 
 class OrthoMDTransform(GlobalMDTransform):
