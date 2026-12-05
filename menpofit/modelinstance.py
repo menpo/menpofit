@@ -583,39 +583,31 @@ class GlobalPDM(PDM):
 
     def d_dp(self, points: NDArray[Any] | None) -> NDArray[Any]:
         r"""
-        The derivative with respect to the parametrisation changes evaluated at
-        points.
+        The derivative of the target with respect to the parameters, at the
+        current parameters.
 
         Parameters
         ----------
-        points : ``(n_points, n_dims)`` `ndarray`
-            The spatial points at which the derivative should be evaluated.
+        points : ``(n_points, n_dims)`` `ndarray` or ``None``
+            Unused: the derivative is of the target's points.
 
         Returns
         -------
         d_dp : ``(n_points, n_parameters, n_dims)`` `ndarray`
             The Jacobian with respect to the parametrisation.
         """
-        # d_dp is always evaluated at the mean shape
-        points = self.model.mean().points
-
-        # compute dX/dp
-
-        # dX/dq is the Jacobian of the global transform evaluated at the
-        # current target
+        # the target is the global transform of the model's instance: X = G(q)(S(b)), so by the chain rule
+        # dX/dq is the Jacobian of the global transform at the instance and dX/db is the instance's Jacobian
+        # through the linear part of the global transform: dX/db = dX/dS dS/db (per point, a matrix product)
+        instance = self.model.instance(self.weights).points
         # (n_points, n_global_params, n_dims)
-        dX_dq = self._global_transform_d_dp(points)
-
-        # by application of the chain rule dX/db is the Jacobian of the
-        # model transformed by the linear component of the global transform
+        dX_dq = self._global_transform_d_dp(instance)
         # (n_points, n_weights, n_dims)
         dS_db = PDM.d_dp(self, None)
-        # (n_points, n_dims, n_dims)
-        dX_dS = self.global_transform.d_dx(points)
+        # (n_points or 1, n_dims, n_dims): dX_dS[i, j, k] = dX_j / dS_k
+        dX_dS = self.global_transform.d_dx(instance)
         # (n_points, n_weights, n_dims)
-        dX_db = np.einsum("ilj, idj -> idj", dX_dS, dS_db)
-
-        # dX/dp is simply the concatenation of the previous two terms
+        dX_db = np.einsum("ijk, idk -> idj", dX_dS, dS_db)
         # (n_points, n_params, n_dims)
         return np.hstack((dX_dq, dX_db))
 
@@ -702,9 +694,28 @@ class OrthoPDM(GlobalPDM):
         self.global_transform.set_target(new_target)
 
     def _global_transform_d_dp(self, points: NDArray[Any] | None) -> NDArray[Any]:
-        return self.similarity_model.components.reshape(
-            self.n_global_parameters, -1, self.n_dims
-        ).swapaxes(0, 1)
+        # the similarity model's instance is mean + C q, a similarity of the mean, so the global transform is
+        # G(q) = I + sum_k q_k G_k, with G_k the similarity that maps the mean to the component C_k: the
+        # derivative of G(q)(x) with respect to q_k is G_k(x)
+        assert points is not None  # d_dp passes the model's instance
+        generators, translations = self._similarity_generators()
+        return np.einsum("kjd, id -> ikj", generators, points) + translations[None]
+
+    def _similarity_generators(self) -> tuple[NDArray[Any], NDArray[Any]]:
+        # the linear parts (n_global_params, 2, 2) and translations (n_global_params, 2) of the similarities G_k
+        # with G_k(mean) = C_k: least squares in (a, b, tx, ty), exact since C_k is a similarity of the mean
+        mean = self.similarity_model.mean().points
+        x, y = mean[:, 0], mean[:, 1]
+        one, zero = np.ones_like(x), np.zeros_like(x)
+        # rows interleaved as the shape vector is: (x', y') = (a x - b y + tx, b x + a y + ty)
+        design = np.empty((2 * len(x), 4))
+        design[0::2] = np.stack([x, -y, one, zero], axis=1)
+        design[1::2] = np.stack([y, x, zero, one], axis=1)
+        a, b, tx, ty = np.linalg.lstsq(
+            design, self.similarity_model.components.T, rcond=None
+        )[0]
+        generators = np.stack([np.stack([a, -b], -1), np.stack([b, a], -1)], 1)
+        return generators, np.stack([tx, ty], -1)
 
     def increment(
         self,
