@@ -320,11 +320,14 @@ def _n_components(variances: NDArray[Any], variance: float | None) -> int:
     The number of leading components that explain at least the fraction
     `variance` of the total, from the variances of the components in
     decreasing order (at least one component; all of them for ``None``).
+    A fraction within ``1e-10`` of `variance` counts as reaching it, so that a
+    threshold on a cumulative fraction does not depend on its round-off.
     """
     if variance is None:
         return len(variances)
     explained = np.cumsum(variances) / np.sum(variances)
-    return min(int(np.searchsorted(explained, variance)) + 1, len(variances))
+    reached = int(np.searchsorted(explained, variance - 1e-10))
+    return min(reached + 1, len(variances))
 
 
 def _with_bias(x: NDArray[Any], R: NDArray[Any], bias: bool) -> NDArray[Any]:
