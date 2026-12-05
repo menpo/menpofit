@@ -415,10 +415,21 @@ class OptimalLinearRegression(object):
     Class for training and applying Multivariate Linear Regression using optimal
     reconstructions.
 
+    The features (with a column of ones for the bias) are projected on their
+    leading ``k`` principal components and whitened, ``Z = X U_k^T
+    L_k^-1/2``. The optimal reconstruction (reduced-rank regression) basis
+    ``V`` is given by the eigenvectors of ``Z^T Y Y^T Z`` with non-zero
+    eigenvalues, and the targets are regressed by least squares on ``Z V``.
+    As every non-zero eigenvector is kept, ``Z V`` spans the same space for
+    the targets as ``Z`` (the columns of ``Z^T Y``), so the predictions equal
+    those of :map:`PCRRegression` with the same `variance`.
+
     Parameters
     ----------
     variance : `float` or ``None``, optional
-        The SVD variance.
+        The fraction of the variance of the features that is kept: the
+        smallest number of principal components that explain at least this
+        fraction (at least one). If ``None``, all the components are kept.
     bias : `bool`, optional
         If ``True``, a bias term is used.
     """
@@ -435,32 +446,24 @@ class OptimalLinearRegression(object):
 
         Parameters
         ----------
-        X : ``(n_features, n_samples)`` `ndarray`
+        X : ``(n_samples, n_features)`` `ndarray`
             The array of feature vectors.
-        Y : ``(n_dims, n_samples)`` `ndarray`
+        Y : ``(n_samples, n_dims)`` `ndarray`
             The array of target vectors.
         """
         if self.bias:
             X = np.hstack((X, np.ones((X.shape[0], 1))))
 
-        # Reduce variance of X
+        # Reduce variance of X: the whitened leading components
         U, l, _ = pca(X, centre=False)
-        k = U.shape[0]
-        if self.variance is not None:
-            variation = np.cumsum(l) / np.sum(l)
-            # Inverted for easier parameter semantics
-            k = np.sum(variation < self.variance)
-            U = U[:k, :]
+        k = _n_components(l, self.variance)
+        U = U[:k] / np.sqrt(l[:k])[:, None]
 
-        # Whitened components
-        inv_eig = np.sqrt(np.linalg.inv(np.diag(l[:k])))
-        U = inv_eig.dot(U)
-
-        A = X.T.dot(Y).dot(Y.T).dot(X)
-        A_tilde = U.dot(A).dot(U.T)
-
-        V, l2, _ = pca(A_tilde, centre=False)
-        H = V.dot(U)
+        # The eigenvectors of A_tilde = U X^T Y Y^T X U^T are the left singular
+        # vectors of U X^T Y, which is far smaller than X^T Y Y^T X
+        V, s, _ = np.linalg.svd(U.dot(X.T.dot(Y)), full_matrices=False)
+        V = V[:, s > s[0] * max(V.shape) * np.finfo(s.dtype).eps]
+        H = V.T.dot(U)
 
         self.R = H.T.dot(np.linalg.pinv(X.dot(H.T)).dot(Y))
 
@@ -488,20 +491,15 @@ class OptimalLinearRegression(object):
 
         Parameters
         ----------
-        x : ``(n_features,)`` `ndarray`
-            The input feature vector.
+        x : ``(n_features,)`` or ``(n_samples, n_features)`` `ndarray`
+            The input feature vector(s).
 
         Returns
         -------
-        prediction : ``(n_dims,)`` `ndarray`
-            The prediction vector.
+        prediction : ``(n_dims,)`` or ``(n_samples, n_dims)`` `ndarray`
+            The prediction vector(s).
         """
-        if self.bias:
-            if len(x.shape) == 1:
-                x = np.hstack((x, np.ones(1)))
-            else:
-                x = np.hstack((x, np.ones((x.shape[0], 1))))
-        return np.dot(x, self.R)
+        return _with_bias(x, self.R, self.bias)
 
 
 class OPPRegression(object):
