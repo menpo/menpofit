@@ -84,6 +84,13 @@ def noisy_alignment_similarity_transform(
         `float` it must have length 3, where the first, second and third elements
         denote the amount of noise to be applied to the scale, rotation and
         translation parameters, respectively.
+
+        The noise is applied to the aligned source, about the target's centre.
+        With ``'uniform'`` noise and percentages ``(s, r, t)``, the scale is
+        multiplied by ``1 + U(-s/2, s/2)``, the rotation is ``U(-180r, 180r)``
+        degrees and the translation is ``U(-t, t)`` times the target's range
+        along each axis. ``'gaussian'`` noise has a third of those as its
+        standard deviations.
     allow_alignment_rotation : `bool`, optional
         If ``False``, then the rotation is not considered when computing the
         optimal similarity transform between source and target.
@@ -111,7 +118,7 @@ def noisy_alignment_similarity_transform(
         r = rotate_ccw_about_centre(target, rotation_noise)
         t = Translation(translation_noise)
     elif noise_type == "uniform":
-        scale_noise = noise_percentage[0] * 0.5 * (2 * np.random.randn(1)[0] - 1)
+        scale_noise = noise_percentage[0] * 0.5 * (2 * np.random.rand(1)[0] - 1)
         rotation_noise = noise_percentage[1] * 180 * (2 * np.random.rand(1)[0] - 1)
         translation_noise = (
             noise_percentage[2] * target.range() * (2 * np.random.rand(2) - 1)
@@ -125,8 +132,9 @@ def noisy_alignment_similarity_transform(
             "Unexpected noise type. Supported values are {gaussian, uniform}"
         )
 
+    # the noise is about the target (its centre and its size), so it is applied after the alignment
     return cast(
-        "Similarity", similarity.compose_after(t.compose_after(s.compose_after(r)))
+        "Similarity", t.compose_after(s.compose_after(r)).compose_after(similarity)
     )
 
 
