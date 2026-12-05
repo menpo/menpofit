@@ -110,7 +110,6 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
                 interface,
                 self._model.expert_ensembles[k],
                 self._model.patch_shape[k],
-                self._model.response_covariance,
                 appearance_variance=variances[k],
             )
             for k, interface in enumerate(interfaces)

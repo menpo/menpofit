@@ -42,8 +42,6 @@ class UnifiedAlgorithm(object):
         A trained ensemble of experts.
     patch_shape : (`int`, `int`)
         The shape of the patches.
-    response_covariance : `int`, optional
-        The covariance of the generated Gaussian response.
     eps : `float`, optional
         Value for checking the convergence of the optimization.
     appearance_variance : `float` or ``None``, optional
@@ -59,7 +57,6 @@ class UnifiedAlgorithm(object):
         aam_interface: LucasKanadeStandardInterface[OrthoMDTransform],
         expert_ensemble: CorrelationFilterExpertEnsemble,
         patch_shape: Sequence[Any],
-        response_covariance: float,
         eps: float = 10**-5,
         appearance_variance: float | None = None,
         **kwargs: Any,
@@ -75,7 +72,6 @@ class UnifiedAlgorithm(object):
         # CLM part ------------------------------------------------------------
         self.expert_ensemble = expert_ensemble
         self.patch_shape = patch_shape
-        self.response_covariance = response_covariance
         self.pdm: OrthoPDM = self.transform.pdm
 
         # Unified part --------------------------------------------------------
@@ -172,11 +168,15 @@ class UnifiedAlgorithm(object):
         # set inverse rho2
         self._inv_rho2 = self.pdm.model.inverse_noise_variance()
 
-        # compute Gaussian-KDE grid
+        # compute Gaussian-KDE grid. The landmarks are the shape model's plus
+        # isotropic Gaussian noise of variance rho2 (the PDM noise variance),
+        # so the likelihood of a landmark at a candidate y of the response map
+        # is N(y; s_i(p), rho2 I): that is the kernel of the mean-shift
+        # (E-step), and the 1 / rho2 weighting of the CLM error below its
+        # M-step.
         self._sampling_grid = build_grid(self.patch_shape)
         mean = np.zeros(self.transform.n_dims)
-        response_covariance = self.response_covariance * self._inv_rho2
-        mvn = multivariate_normal(mean=mean, cov=response_covariance)
+        mvn = multivariate_normal(mean=mean, cov=1 / self._inv_rho2)
         self._kernel_grid = mvn.pdf(self._sampling_grid)
 
         # compute CLM jacobian
