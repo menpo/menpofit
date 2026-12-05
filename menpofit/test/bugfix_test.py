@@ -6,6 +6,7 @@ from numpy.testing import assert_allclose
 from menpofit.clm.expert.ensemble import CorrelationFilterExpertEnsemble
 from menpofit.modelinstance import OrthoPDM
 from menpofit.sdm import SupervisedDescentFitter
+from menpofit.sdm.algorithm import NonParametricNewton
 from menpofit.transform import DifferentiableAlignmentSimilarity, OrthoMDTransform
 
 
@@ -36,6 +37,15 @@ def test_model_driven_transform_source_defaults_to_the_mean_of_the_model():
 def test_supervised_descent_fitter_without_an_algorithm_says_so():
     with pytest.raises(ValueError, match="sd_algorithm_cls"):
         SupervisedDescentFitter([], sd_algorithm_cls=None)
+
+
+def test_a_supervised_descent_cascade_is_not_trained_incrementally():
+    # level k + 1 is trained on the estimates of level k: an incremented cascade cannot
+    # equal batch training, so neither the fitter nor its algorithms offer it
+    with pytest.raises(NotImplementedError, match="level k \\+ 1"):
+        SupervisedDescentFitter([], batch_size=2)
+    with pytest.raises(NotImplementedError, match="level k \\+ 1"):
+        NonParametricNewton().increment([], [], [])
 
 
 def test_ecc_normalises_the_images_to_zero_mean_and_unit_norm():
