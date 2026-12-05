@@ -91,23 +91,20 @@ class IncrementalCorrelationFilterThinWrapper(object):
         self,
         A: NDArray[Any],
         B: NDArray[Any],
-        n_x: int,
         Z: list[NDArray[Any]] | NDArray[Any],
         t: NDArray[Any],
     ) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
         r"""
-        Method that trains the correlation filter.
+        Method that increments the correlation filter with new images.
 
         Parameters
         ----------
-        A : ``(N,)`` `ndarray`
-            The current auto-correlation array, where
-            ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``
-        B : ``(N, N)`` `ndarray`
-            The current cross-correlation array, where
-            ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``
-        n_x : `int`
-            The current number of images.
+        A : `ndarray`
+            The current cross spectral energy, as returned by :meth:`train`
+            or :meth:`increment`.
+        B : `ndarray`
+            The current auto spectral energy, as returned by :meth:`train`
+            or :meth:`increment`.
         Z : `list` or ``(n_images, n_channels, patch_h, patch_w)`` `ndarray`
             The training images (patches). If `list`, then it consists of
             `n_images` ``(n_channels, patch_h, patch_w)`` `ndarray` members.
@@ -118,17 +115,17 @@ class IncrementalCorrelationFilterThinWrapper(object):
         -------
         correlation_filter : ``(n_channels, response_h, response_w)`` `ndarray`
             The learned correlation filter.
-        auto_correlation : ``(N,)`` `ndarray`
-            The auto-correlation array, where
-            ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``
-        cross_correlation : ``(N, N)`` `ndarray`
-            The cross-correlation array, where
-            ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``
+        cross_spectral_energy : `ndarray`
+            The cross spectral energy ``sXY`` of all the images so far (see
+            :map:`mccf` and :map:`mosse` for its shape).
+        auto_spectral_energy : `ndarray`
+            The auto spectral energy ``sXX`` of all the images so far (see
+            :map:`mccf` and :map:`mosse` for its shape).
         """
         # Turn list of X into ndarray
         if isinstance(Z, list):
             Z = np.asarray(Z)
-        return self.icf_callable(A, B, n_x, Z, t)
+        return self.icf_callable(A, B, Z, t)
 
     def train(
         self, X: list[NDArray[Any]] | NDArray[Any], t: NDArray[Any]
@@ -148,12 +145,12 @@ class IncrementalCorrelationFilterThinWrapper(object):
         -------
         correlation_filter : ``(n_channels, response_h, response_w)`` `ndarray`
             The learned correlation filter.
-        auto_correlation : ``(N,)`` `ndarray`
-            The auto-correlation array, where
-            ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``
-        cross_correlation : ``(N, N)`` `ndarray`
-            The cross-correlation array, where
-            ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``
+        cross_spectral_energy : `ndarray`
+            The cross spectral energy ``sXY`` of all the images so far (see
+            :map:`mccf` and :map:`mosse` for its shape).
+        auto_spectral_energy : `ndarray`
+            The auto spectral energy ``sXX`` of all the images so far (see
+            :map:`mccf` and :map:`mosse` for its shape).
         """
         # Turn list of X into ndarray
         if isinstance(X, list):

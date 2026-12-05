@@ -426,7 +426,6 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
                 ) = self._icf.increment(
                     self.auto_correlations[i],
                     self.cross_correlations[i],
-                    self.n_images,
                     patches,
                     self.response,
                 )
