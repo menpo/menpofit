@@ -268,7 +268,17 @@ class LucasKanade(object):
         noise_variance = self.interface.shape_model.noise_variance() or 1
         s2 = 1.0 / noise_variance
         L = self.interface.shape_model.eigenvalues
-        self.s2_inv_L = np.hstack((np.ones((4,)), s2 / L))
+        # no prior on the global (similarity) parameters, which place the shape in the image (as the CLMs have)
+        self.s2_inv_L = np.hstack((np.zeros(self.n - len(L)), s2 / L))
+
+    #: whether the warp is composed with the inverse of the increment (p - dp), not with it (p + dp)
+    _inverse_composition = False
+
+    def _map_shape_parameters(self) -> NDArray[Any]:
+        # The shape parameters as the MAP solution of the increment takes them: it solves for dp with the prior on
+        # the parameters after the update, p + dp, which for an inverse composition (p - dp) is that of -p.
+        p = self.transform.as_vector()
+        return -p if self._inverse_composition else p
 
 
 class Compositional(LucasKanade):
@@ -406,7 +416,7 @@ class ForwardCompositional(Compositional):
         # solve for increments on the shape parameters
         if map_inference:
             return self.interface.solve_shape_map(
-                JJ_m, J_m, self.e_m, self.s2_inv_L, self.transform.as_vector()
+                JJ_m, J_m, self.e_m, self.s2_inv_L, self._map_shape_parameters()
             )
         else:
             return self.interface.solve_shape_ml(JJ_m, J_m, self.e_m)
@@ -424,6 +434,8 @@ class InverseCompositional(Compositional):
     Inverse Compositional (IC) Gauss-Newton algorithm.
     """
 
+    _inverse_composition = True
+
     def _precompute(self) -> None:
         # call super method
         super(InverseCompositional, self)._precompute()
@@ -440,7 +452,11 @@ class InverseCompositional(Compositional):
         # solve for increments on the shape parameters
         if map_inference:
             return self.interface.solve_shape_map(
-                self.JJ_m, self.J_m, self.e_m, self.s2_inv_L, self.transform.as_vector()
+                self.JJ_m,
+                self.J_m,
+                self.e_m,
+                self.s2_inv_L,
+                self._map_shape_parameters(),
             )
         else:
             return -self.pinv_J_m.dot(self.e_m)
