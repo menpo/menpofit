@@ -218,19 +218,43 @@ class IIRLRegression(IRLRegression):
     Class for training and applying Indirect Incremental Regularized Linear
     Regression.
 
+    The roles of the features and the targets are exchanged: a linear model of
+    the features, ``x ~ dp J + b``, is learnt by ridge regression
+    (:map:`IRLRegression`, with penalty `alpha` and an unpenalised bias ``b``),
+    and a target is predicted with the regularised pseudo-inverse of ``J``,
+
+        ``dp = (x - b) J^T (J J^T + alpha2 I)^-1``,
+
+    which is computed from the singular value decomposition of ``J``
+    (``J = U S V^T`` gives ``V S (S^2 + alpha2 I)^-1 U^T``), without forming
+    ``J J^T``. With ``alpha2 = 0`` this is the Moore-Penrose pseudo-inverse.
+
     Parameters
     ----------
     alpha : `float`, optional
-        The regularization parameter.
+        The regularization parameter of the linear model of the features.
     bias : `bool`, optional
-        If ``True``, a bias term is used.
+        If ``True``, the linear model of the features has a bias ``b``, which
+        is subtracted from the features before applying the pseudo-inverse.
+        The trained weights `W` then have the offset ``-b W`` as their last
+        row.
     alpha2 : `float`, optional
-        The regularization parameter of the Hessian.
+        The regularization parameter of the Hessian ``J J^T``.
+    incrementable : `bool`, optional
+        If ``True``, then the regression model will have the ability to get
+        incremented.
     """
 
-    def __init__(self, alpha: float = 0, bias: bool = False, alpha2: int = 0) -> None:
-        # TODO: Can we model the bias? May need to slice off of prediction?
-        super(IIRLRegression, self).__init__(alpha=alpha, bias=False)
+    def __init__(
+        self,
+        alpha: float = 0,
+        bias: bool = True,
+        alpha2: float = 0,
+        incrementable: bool = False,
+    ) -> None:
+        super(IIRLRegression, self).__init__(
+            alpha=alpha, bias=bias, incrementable=incrementable
+        )
         self.alpha2 = alpha2
 
     def train(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
@@ -239,22 +263,13 @@ class IIRLRegression(IRLRegression):
 
         Parameters
         ----------
-        X : ``(n_features, n_samples)`` `ndarray`
+        X : ``(n_samples, n_features)`` `ndarray`
             The array of feature vectors.
-        Y : ``(n_dims, n_samples)`` `ndarray`
+        Y : ``(n_samples, n_dims)`` `ndarray`
             The array of target vectors.
         """
-        # regularized linear regression exchanging the roles of X and Y
+        # the linear model of the features, exchanging the roles of X and Y
         super(IIRLRegression, self).train(Y, X)
-        J = self.W
-        assert J is not None, "the model has not been trained"
-        # solve the original problem by computing the pseudo-inverse of the
-        # previous solution
-        # Note that everything is transposed from the above exchanging of roles
-        H = J.dot(J.T)
-        if self.alpha2:
-            np.fill_diagonal(H, self.alpha2 + np.diag(H))
-        self.W = np.linalg.solve(H, J).T
 
     def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
@@ -262,9 +277,9 @@ class IIRLRegression(IRLRegression):
 
         Parameters
         ----------
-        X : ``(n_features, n_samples)`` `ndarray`
+        X : ``(n_samples, n_features)`` `ndarray`
             The array of feature vectors.
-        Y : ``(n_dims, n_samples)`` `ndarray`
+        Y : ``(n_samples, n_dims)`` `ndarray`
             The array of target vectors.
 
         Raises
@@ -272,35 +287,28 @@ class IIRLRegression(IRLRegression):
         ValueError
             Model is not incrementable
         """
-        # incremental least squares exchanging the roles of X and Y
         super(IIRLRegression, self).increment(Y, X)
-        J = self.W
-        assert J is not None, "the model has not been trained"
-        # solve the original problem by computing the pseudo-inverse of the
-        # previous solution
-        # Note that everything is transposed from the above exchanging of roles
-        H = J.dot(J.T)
-        if self.alpha2:
-            np.fill_diagonal(H, self.alpha2 + np.diag(H))
-        self.W = np.linalg.solve(H, J)
 
-    def predict(self, x: NDArray[Any]) -> NDArray[Any]:
-        r"""
-        Makes a prediction using the trained regression model.
-
-        Parameters
-        ----------
-        x : ``(n_features,)`` `ndarray`
-            The input feature vector.
-
-        Returns
-        -------
-        prediction : ``(n_dims,)`` `ndarray`
-            The prediction vector.
-        """
-        W = self.W
-        assert W is not None, "the model has not been trained"
-        return np.dot(x, W)
+    def _solve(self) -> None:
+        # the linear model of the features: J (n_dims x n_features), with the
+        # bias b as its last row
+        super(IIRLRegression, self)._solve()
+        J = self._W
+        assert J is not None
+        if self.bias:
+            J, b = J[:-1], J[-1]
+        # J^T (J J^T + alpha2 I)^-1 = V S (S^2 + alpha2 I)^-1 U^T
+        U, s, Vt = np.linalg.svd(J, full_matrices=False)
+        # singular values that are zero up to round-off are dropped, as by a
+        # pseudo-inverse
+        keep = s > s[0] * max(J.shape) * np.finfo(s.dtype).eps
+        gains = np.zeros_like(s)
+        gains[keep] = s[keep] / (s[keep] ** 2 + self.alpha2)
+        W = (Vt.T * gains).dot(U.T)
+        if self.bias:
+            # (x - b) W = x W - b W
+            W = np.vstack((W, -b.dot(W)))
+        self._W = W
 
 
 class PCRRegression(object):
