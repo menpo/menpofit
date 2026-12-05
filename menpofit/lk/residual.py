@@ -706,12 +706,15 @@ class ECC(Residual):
         With the zero-mean, unit-norm warped image :math:`w` and template
         :math:`t`, the steepest descent images :math:`G` and
         :math:`P = G H^{-1} G^T`, the update maximises the linearised correlation
-        coefficient (Evangelidis and Psarakis, eq. 21-22). In the forward
-        algorithms the image is linearised and the returned
-        :math:`G^T (w - \lambda t)` gives :math:`\Delta p = H^{-1} G^T
-        (\lambda t - w)` with :math:`\lambda = \frac{\|w\|^2 - w^T P w}{t^T w
-        - t^T P w}` (eq. 23 when the denominator is not positive). In the inverse algorithm the template is linearised and
-        the returned :math:`G^T (\lambda w - t)` is the template's update.
+        coefficient (Evangelidis and Psarakis, eq. 21-23): with :math:`l` the
+        linearised vector and :math:`r` the one it is correlated with,
+        :math:`\Delta p = H^{-1} G^T (\lambda r - l)` and
+        :math:`\lambda = \frac{\|l\|^2 - l^T P l}{r^T l - r^T P l}` (eq. 23
+        when the denominator is not positive). The forward algorithms
+        linearise the image (:math:`l = w`, :math:`r = t`) and the returned
+        :math:`G^T (w - \lambda t)` is negated; the inverse algorithm
+        linearises the template (:math:`l = t`, :math:`r = w`) and the
+        returned :math:`G^T (\lambda w - t)` is the template's update.
 
         Parameters
         ----------
@@ -736,39 +739,37 @@ class ECC(Residual):
         ).as_vector()
         self._normalised_template = self._normalise_images(template).as_vector()
 
-        Gt = sdi.T.dot(self._normalised_template)
-        Gw = sdi.T.dot(self._normalised_IWxp)
-        H_inv_Gt = scipy.linalg.cho_solve(self._H_factor, Gt)
-        H_inv_Gw = scipy.linalg.cho_solve(self._H_factor, Gw)
+        # the linearised vector (lin + G dp) and the one it is correlated with
+        if inverse:
+            lin, ref = self._normalised_template, self._normalised_IWxp
+        else:
+            lin, ref = self._normalised_IWxp, self._normalised_template
+        G_lin = sdi.T.dot(lin)
+        G_ref = sdi.T.dot(ref)
+        H_inv_G_lin = scipy.linalg.cho_solve(self._H_factor, G_lin)
+        H_inv_G_ref = scipy.linalg.cho_solve(self._H_factor, G_ref)
 
-        # Calculate the numerator
-        IWxp_norm = scipy.linalg.norm(self._normalised_IWxp)
-        num1 = IWxp_norm**2
-        num2 = np.dot(Gw, H_inv_Gw)
-        num = num1 - num2
-
-        # Calculate the denominator
-        den1 = np.dot(self._normalised_template, self._normalised_IWxp)
-        den2 = np.dot(Gt, H_inv_Gw)
-        den = den1 - den2
+        # lambda = (|lin|^2 - lin P lin) / (ref lin - ref P lin)
+        lin_P_lin = np.dot(G_lin, H_inv_G_lin)
+        num = np.dot(lin, lin) - lin_P_lin
+        den = np.dot(ref, lin) - np.dot(G_ref, H_inv_G_lin)
 
         # Calculate lambda to choose the step size
         # Avoid division by zero
         if den > 0:
             l = num / den
         else:
-            den3 = np.dot(Gt, H_inv_Gt)
-            l1 = np.sqrt(num2 / den3)
-            l2 = -den / den3
+            ref_P_ref = np.dot(G_ref, H_inv_G_ref)
+            l1 = np.sqrt(lin_P_lin / ref_P_ref)
+            l2 = -den / ref_P_ref
             l = np.maximum(l1, l2)
 
+        # dp = H^-1 G^T (l ref - lin): the inverse algorithm applies
+        # dp = H^-1 G^T e, the forward ones dp = -H^-1 G^T e
         if inverse:
-            # the template is linearised: dp = H^-1 G^T (l w - t)
-            self._error_img = l * self._normalised_IWxp - self._normalised_template
+            self._error_img = l * ref - lin
         else:
-            # the image is linearised: dp = H^-1 G^T (l t - w), and the
-            # forward algorithms apply dp = -H^-1 G^T e
-            self._error_img = self._normalised_IWxp - l * self._normalised_template
+            self._error_img = lin - l * ref
 
         return sdi.T.dot(self._error_img)
 

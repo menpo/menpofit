@@ -91,7 +91,7 @@ def test_ecc_step_maximises_the_linearised_correlation(inverse):
     # forward algorithms linearise the image w: maximise t^T (w + G dp) / |w + G dp|
     # with dp = -H^-1 sdu; the inverse one linearises the template t: maximise
     # w^T (t + G dp) / |t + G dp| with dp = H^-1 sdu. The forward step used the
-    # inverse form l w - t
+    # inverse form l w - t, and the inverse step the forward lambda
     rng = np.random.RandomState(0)
     n_pixels, n_params = 300, 4
     template = Image(rng.randn(1, 15, 20))
@@ -110,10 +110,11 @@ def test_ecc_step_maximises_the_linearised_correlation(inverse):
         return other.dot(v) / np.linalg.norm(v)
 
     best = minimize(lambda d: -rho(d), np.zeros(n_params), tol=1e-12).x
-    assert rho(dp) > rho(np.zeros(n_params))
-    if not inverse:
-        # the paper's forward step is the exact maximiser
-        assert rho(dp) == pytest.approx(rho(best), abs=1e-12)
+    # the paper's step is the exact maximiser in both directions; the inverse
+    # step used the forward lambda (lin = w), off by ~1% in dp
+    assert rho(dp) == pytest.approx(rho(best), abs=1e-12)
+    best = minimize(lambda d: -rho(d), dp, method="BFGS", options={"gtol": 1e-14}).x
+    assert dp == pytest.approx(best, rel=1e-6, abs=1e-9)
 
 
 @pytest.mark.parametrize(
