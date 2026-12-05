@@ -4,19 +4,16 @@ from typing import Any, TYPE_CHECKING
 
 import numpy as np
 from functools import partial
-import warnings
 from collections.abc import Sequence
 
 from menpo.feature import no_op
 from menpo.base import name_of_callable
 
 from menpofit.visualize import print_progress
-from menpofit.base import batch
 from menpofit.builder import (
     scale_images,
     rescale_images_to_reference_shape,
     compute_reference_shape,
-    MenpoFitBuilderWarning,
     compute_features,
 )
 from menpofit.fitter import (
@@ -28,13 +25,14 @@ from menpofit.fitter import (
 import menpofit.checks as checks
 
 from .algorithm import NonParametricNewton
+from .algorithm.base import NO_INCREMENTAL_TRAINING
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from menpo.image.base import Image
     from menpo.shape.pointcloud import PointCloud
     from menpofit.result import MultiScaleNonParametricIterativeResult
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable
     from .algorithm.base import BaseSupervisedDescentAlgorithm
     from menpo.transform.homogeneous.affine import Affine
 
@@ -147,11 +145,9 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
     perturb_from_gt_bounding_box : `callable`, optional
         The function that will be used to generate the perturbations from each
         of the bounding boxes.
-    batch_size : `int` or ``None``, optional
-        If an `int` is provided, then the training is performed in an
-        incremental fashion on image batches of size equal to the provided
-        value. If ``None``, then the training is performed directly on the
-        all the images.
+    batch_size : ``None``, optional
+        Must be ``None``: a cascade cannot be trained incrementally (in
+        batches), see :meth:`SupervisedDescentFitter.increment`.
     verbose : `bool`, optional
         If ``True``, then the progress of the training will be printed.
 
@@ -189,10 +185,7 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
         verbose: bool = False,
     ) -> None:
         if batch_size is not None:
-            raise NotImplementedError(
-                "Training an SDM with a batch size "
-                "(incrementally) is not implemented yet."
-            )
+            raise NotImplementedError(NO_INCREMENTAL_TRAINING)
         # Check parameters
         checks.check_diagonal(diagonal)
         scales = checks.check_scales(scales)
@@ -227,11 +220,9 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
         # Now, train the model!
         self._train(
             images,
-            increment=False,
             group=group,
             bounding_box_group_glob=bounding_box_group_glob,
             verbose=verbose,
-            batch_size=batch_size,
         )
 
     def _setup_algorithms(self) -> None:
@@ -247,69 +238,33 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
     def _train(
         self,
         images: Sequence[Any],
-        increment: bool = False,
         group: str | None = None,
         bounding_box_group_glob: str | None = None,
         verbose: bool = False,
-        batch_size: int | None = None,
     ) -> None:
-        # If batch_size is not None, then we may have a generator, else we
-        # assume we have a list.
-        image_batches: Iterable[Sequence[Any]]
-        if batch_size is not None:
-            # Create a generator of fixed sized batches. Will still work even
-            # on an infinite list.
-            image_batches = batch(images, batch_size)
-        else:
-            # a sequence (such as a LazyList) is kept as it is: its images are made one at a time, and only the
-            # normalised images are kept in memory, not the full size originals as well
-            image_batches = [images if isinstance(images, Sequence) else list(images)]
-
-        for k, image_batch in enumerate(image_batches):
-            if k == 0:
-                if self.reference_shape is None:
-                    # If no reference shape was given, use the mean of the first
-                    # batch
-                    if batch_size is not None:
-                        warnings.warn(
-                            "No reference shape was provided. The "
-                            "mean of the first batch will be the "
-                            "reference shape. If the batch mean is "
-                            "not representative of the true mean, "
-                            "this may cause issues.",
-                            MenpoFitBuilderWarning,
-                        )
-                    self._reference_shape = compute_reference_shape(
-                        [i.landmarks[group] for i in image_batch],
-                        self.diagonal,
-                        verbose=verbose,
-                    )
-            # We set landmarks on the images to archive the perturbations, so
-            # when the default 'None' is used, we need to grab the actual
-            # label to sort out the ambiguity
-            if group is None:
-                group = image_batch[0].landmarks.group_labels[0]
-
-            # After the first batch, we are incrementing the model
-            if k > 0:
-                increment = True
-
-            if verbose:
-                print("Computing batch {}".format(k))
-
-            # Train each batch
-            self._train_batch(
-                image_batch,
-                increment=increment,
-                group=group,
-                bounding_box_group_glob=bounding_box_group_glob,
-                verbose=verbose,
+        # a sequence (such as a LazyList) is kept as it is: its images are made one at a time, and only the
+        # normalised images are kept in memory, not the full size originals as well
+        if not isinstance(images, Sequence):
+            images = list(images)
+        if self.reference_shape is None:
+            self._reference_shape = compute_reference_shape(
+                [i.landmarks[group] for i in images], self.diagonal, verbose=verbose
             )
+        # We set landmarks on the images to archive the perturbations, so
+        # when the default 'None' is used, we need to grab the actual
+        # label to sort out the ambiguity
+        if group is None:
+            group = images[0].landmarks.group_labels[0]
+        self._train_cascades(
+            images,
+            group=group,
+            bounding_box_group_glob=bounding_box_group_glob,
+            verbose=verbose,
+        )
 
-    def _train_batch(
+    def _train_cascades(
         self,
         image_batch: Sequence[Any],
-        increment: bool = False,
         group: str | None = None,
         bounding_box_group_glob: str | None = None,
         verbose: bool = False,
@@ -415,22 +370,13 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
 
             # Train supervised descent algorithm. This returns the shape
             # estimations for the next scale.
-            if not increment:
-                current_shapes = self.algorithms[j].train(
-                    scaled_images,
-                    scaled_shapes,
-                    current_shapes,
-                    prefix=scale_prefix,
-                    verbose=verbose,
-                )
-            else:
-                current_shapes = self.algorithms[j].increment(
-                    scaled_images,
-                    scaled_shapes,
-                    current_shapes,
-                    prefix=scale_prefix,
-                    verbose=verbose,
-                )
+            current_shapes = self.algorithms[j].train(
+                scaled_images,
+                scaled_shapes,
+                current_shapes,
+                prefix=scale_prefix,
+                verbose=verbose,
+            )
 
             # Scale the current shape estimations for the next level. This
             # doesn't have to be done for the last scale. The only thing we need
@@ -474,7 +420,13 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
         batch_size: int | None = None,
     ) -> None:
         r"""
-        Method to increment the trained SDM with a new set of training images.
+        Incrementing a trained SDM with new training images is not supported.
+
+        Each cascade level is trained on the shapes estimated by the levels
+        before it, so incrementing level ``k`` changes the inputs of level
+        ``k + 1`` for the images already seen: an incremented cascade cannot
+        equal the cascade trained on all the images, and the features of the
+        old images would have to be recomputed. Train a new SDM instead.
 
         Parameters
         ----------
@@ -492,17 +444,14 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
         verbose : `bool`, optional
             If ``True``, then the progress of training will be printed.
         batch_size : `int` or ``None``, optional
-            If an `int` is provided, then the training is performed in an
-            incremental fashion on image batches of size equal to the provided
-            value. If ``None``, then the training is performed directly on the
-            all the images.
+            Unused, as the model cannot be incremented.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
         """
-        raise NotImplementedError(
-            "Incrementing SDM methods is not yet "
-            "implemented as careful attention must "
-            "be taken when considering the relationships "
-            "between cascade levels."
-        )
+        raise NotImplementedError(NO_INCREMENTAL_TRAINING)
 
     def _fitter_result(
         self,
@@ -661,11 +610,9 @@ class SDM(SupervisedDescentFitter):
     perturb_from_gt_bounding_box : `callable`, optional
         The function that will be used to generate the perturbations from each
         of the bounding boxes.
-    batch_size : `int` or ``None``, optional
-        If an `int` is provided, then the training is performed in an
-        incremental fashion on image batches of size equal to the provided
-        value. If ``None``, then the training is performed directly on the
-        all the images.
+    batch_size : ``None``, optional
+        Must be ``None``: a cascade cannot be trained incrementally (in
+        batches), see :meth:`SupervisedDescentFitter.increment`.
     verbose : `bool`, optional
         If ``True``, then the progress of the training will be printed.
 
@@ -773,11 +720,9 @@ class RegularizedSDM(SupervisedDescentFitter):
     perturb_from_gt_bounding_box : `callable`, optional
         The function that will be used to generate the perturbations from each
         of the bounding boxes.
-    batch_size : `int` or ``None``, optional
-        If an `int` is provided, then the training is performed in an
-        incremental fashion on image batches of size equal to the provided
-        value. If ``None``, then the training is performed directly on the
-        all the images.
+    batch_size : ``None``, optional
+        Must be ``None``: a cascade cannot be trained incrementally (in
+        batches), see :meth:`SupervisedDescentFitter.increment`.
     verbose : `bool`, optional
         If ``True``, then the progress of the training will be printed.
 
