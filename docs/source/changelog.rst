@@ -142,6 +142,14 @@ the alternating ones:
 
 ``SimultaneousInverseCompositional`` describes itself as such (it said "Project-Out Inverse Compositional").
 
+**Faster patch AAM fitting** (`#155`_), with the same shapes. The patch interface takes the gradient of all the
+patches in one call (it was one call per patch) and builds the steepest descent images without indexing through the
+sampling mask when every pixel is sampled. The inverse compositional precomputation of #153 covers patch AAMs: the
+warp Jacobian is the same for every pixel of a patch, so the products with the bases are a product per patch with the
+gradients, computed in about half a second per fitter. With #153, single-threaded on a patch AAM of LFPW, the
+milliseconds per iteration go from 13.0 to 5.0 for ``WibergInverseCompositional``, 20.3 to 4.9 for
+``SimultaneousInverseCompositional`` and 11.1 to 5.5 for ``ProjectOutForwardCompositional``.
+
 **MAP inference works** (`#154`_). ``fit_from_shape(..., map_inference=True)`` of the Lucas-Kanade AAM and ATM
 fitters left the face: the shape prior pulled the global (similarity) parameters, which place the shape in the image,
 towards zero, and for the inverse compositional algorithms it was on the parameters before the update instead of
@@ -155,6 +163,7 @@ to 0.0304, ``SimultaneousInverseCompositional`` from 0.0321 to 0.0272 and ``Proj
 
 Github Pull Requests
 ....................
+- `#155`_ Faster patch AAM fitting, with the same results (@patricksnape)
 - `#154`_ Fix MAP inference of the Lucas-Kanade AAM and ATM fitters (@patricksnape)
 - `#153`_ Faster Lucas-Kanade AAM fitting, with the same results (@patricksnape)
 - `#150`_ The Lucas-Kanade interfaces are generic in their warp (@patricksnape)
@@ -178,3 +187,4 @@ Github Pull Requests
 .. _#150: https://github.com/menpo/menpofit/pull/150
 .. _#153: https://github.com/menpo/menpofit/pull/153
 .. _#154: https://github.com/menpo/menpofit/pull/154
+.. _#155: https://github.com/menpo/menpofit/pull/155

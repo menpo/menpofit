@@ -206,6 +206,32 @@ class LucasKanadeBaseInterface(Generic[WarpT]):
         dW_dp = np.rollaxis(self.transform.d_dp(self.true_indices), -1)
         return dW_dp[self.dW_dp_mask].reshape((dW_dp.shape[0], -1, dW_dp.shape[2]))
 
+    def _appearance_component_image(
+        self, mean: Image, component: NDArray[Any]
+    ) -> Image | None:
+        # A component of the appearance model as an image of the mean's kind, zero outside the template's mask:
+        # the appearance instance is the mean plus the weighted components. None if the mean is not in the
+        # template's mask.
+        true_flat = getattr(self, "_true_flat", None)
+        if (
+            true_flat is None
+            or not isinstance(mean, MaskedImage)
+            or not np.array_equal(mean.mask.pixels[0], self._mask_pixels)
+        ):
+            return None
+        n_channels = mean.n_channels
+        pixels = np.zeros_like(mean.pixels)
+        pixels.reshape(n_channels, -1)[:, true_flat] = component.reshape(n_channels, -1)
+        return MaskedImage(pixels, mask=mean.mask, copy=False)
+
+    def _left_products_with_steepest_descent_images(
+        self, L: NDArray[Any], nablas: NDArray[Any], dW_dp: NDArray[Any]
+    ) -> NDArray[Any]:
+        # L (m x n_pixels) times the steepest descent images of each gradient of nablas: (len(nablas), m, n_params)
+        return np.stack(
+            [L.dot(self.steepest_descent_images(nabla, dW_dp)) for nabla in nablas]
+        )
+
     def masked_vector(self, image: Image) -> NDArray[Any]:
         r"""
         The vectorized image at the sampled pixels of the template's mask:
@@ -694,6 +720,8 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
         image_mask = np.tile(
             patch_sampling[None, None, None, ...], image_shape[:3] + (1, 1)
         )
+        # whether every pixel of a patch is sampled (no indexing through the masks then)
+        self._all_sampled = bool(patch_sampling.all())
         self.i_mask = np.nonzero(image_mask.flatten())[0]
         self.gradient_mask = np.nonzero(
             np.tile(image_mask[None, ...], (2, 1, 1, 1, 1, 1))
@@ -774,11 +802,43 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
             The vectorized gradients of the image.
         """
         pixels = image.pixels
-        nabla = fast_gradient(pixels.reshape((-1,) + self.patch_shape))
-        assert isinstance(nabla, np.ndarray)  # an array in gives an array out
-        # remove 1st dimension gradient which corresponds to the gradient
-        # between parts
+        patches = pixels.reshape((-1,) + self.patch_shape)
+        if patches.dtype == np.uint8:
+            raise TypeError("Attempting to take the gradient on a uint8 image.")
+        # the gradient of every patch within it (not between the parts), in one call: the y gradients of all the
+        # patches then the x gradients, as menpo.feature.gradient gives them one patch (channel) at a time
+        nabla = np.concatenate(np.gradient(patches, axis=(1, 2), edge_order=1))
         return nabla.reshape((2,) + pixels.shape)
+
+    def _appearance_component_image(
+        self, mean: Image, component: NDArray[Any]
+    ) -> Image | None:
+        # a component of the appearance model as an image of patches, as the mean is
+        if mean.pixels.size != component.size:
+            return None
+        return Image(component.reshape(mean.pixels.shape), copy=False)
+
+    def _left_products_with_steepest_descent_images(
+        self, L: NDArray[Any], nablas: NDArray[Any], dW_dp: NDArray[Any]
+    ) -> NDArray[Any]:
+        # The warp Jacobian is the same for every pixel of a patch, so L J for the steepest descent images
+        # J[(part, pixel), p] = sum_d nabla[d, part, pixel] dW_dp[d, part, p] is
+        # sum_{part, d} (sum_pixel L[i, (part, pixel)] nabla[d, part, pixel]) dW_dp[d, part, p]: a product per
+        # part of L with the gradients, and a small one with the warp Jacobian, instead of L with each J.
+        if not self._all_sampled:
+            return super()._left_products_with_steepest_descent_images(L, nablas, dW_dp)
+        n_dims, n_parts, n_params = dW_dp.shape
+        K, m = len(nablas), L.shape[0]
+        G = nablas.reshape(K, n_dims, n_parts, -1)
+        L_parts = L.reshape(m, n_parts, -1)
+        C = np.empty((K, m, n_dims, n_parts))
+        for part in range(n_parts):
+            C[:, :, :, part] = np.matmul(
+                G[:, :, part, :], L_parts[:, part, :].T
+            ).transpose(0, 2, 1)
+        return C.reshape(K, m, n_dims * n_parts).dot(
+            dW_dp.reshape(n_dims * n_parts, n_params)
+        )
 
     def steepest_descent_images(
         self, nabla: NDArray[Any], dW_dp: NDArray[Any]
@@ -799,17 +859,19 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
         steepest_descent_images : ``(n_channels * n_patches, n_params)`` `ndarray`
             The computed steepest descent images.
         """
-        # reshape nabla
+        # the sampled pixels of each patch
         # nabla: dims x parts x off x ch x (h x w)
-        nabla = nabla[self.gradient_mask].reshape(nabla.shape[:-2] + (-1,))
-        # compute steepest descent images
+        if self._all_sampled:
+            nabla = nabla.reshape(nabla.shape[:-2] + (-1,))
+        else:
+            nabla = nabla[self.gradient_mask].reshape(nabla.shape[:-2] + (-1,))
+        # compute steepest descent images, summing over the dimensions
         # nabla: dims x parts x off x ch x (h x w)
         # ds_dp:    dims x parts x                             x params
         # sdi:             parts x off x ch x (h x w) x params
-        a = nabla[..., None] * dW_dp[..., None, None, None, :]
-        sdi = np.zeros_like(a[0])
-        for d in a:
-            sdi += d
+        sdi = nabla[0][..., None] * dW_dp[0][:, None, None, None, :]
+        for d in range(1, len(nabla)):
+            sdi += nabla[d][..., None] * dW_dp[d][:, None, None, None, :]
 
         # reshape steepest descent images
         # sdi: (parts x offsets x ch x w x h) x params
@@ -1199,26 +1261,18 @@ def _appearance_jacobian_products(
     """
     interface = algorithm.interface
     mean = algorithm.a_bar
-    true_flat = getattr(interface, "_true_flat", None)
-    if (
-        true_flat is None
-        or not isinstance(mean, MaskedImage)
-        or not np.array_equal(mean.mask.pixels[0], interface._mask_pixels)
-    ):
-        return None, None
+    images: list[Image] = []
+    for component in algorithm.A:
+        image = interface._appearance_component_image(mean, component)
+        if image is None:
+            return None, None
+        images.append(image)
     J_0 = interface.steepest_descent_images(-interface.gradient(mean), algorithm.dW_dp)
     LJ_0 = L.dot(J_0)
-    n_channels = mean.n_channels
-    LJ = np.empty((algorithm.m,) + LJ_0.shape)
-    for k, component in enumerate(algorithm.A):
-        # the component alone, zero outside the mask
-        pixels = np.zeros_like(mean.pixels)
-        pixels.reshape(n_channels, -1)[:, true_flat] = component.reshape(n_channels, -1)
-        image = MaskedImage(pixels, mask=mean.mask, copy=False)
-        J_k = interface.steepest_descent_images(
-            -interface.gradient(image), algorithm.dW_dp
-        )
-        LJ[k] = L.dot(J_k)
+    nablas = np.stack([-interface.gradient(image) for image in images])
+    LJ = interface._left_products_with_steepest_descent_images(
+        L, nablas, algorithm.dW_dp
+    )
     return LJ_0, LJ
 
 
