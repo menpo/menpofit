@@ -8,7 +8,7 @@ model of training on all of them.
 import numpy as np
 import pytest
 
-from menpofit.math import IIRLRegression, IRLRegression
+from menpofit.math import IIRLRegression, IRLRegression, PCRRegression
 
 
 def normal_equations(X, Y, alpha, bias):
@@ -140,3 +140,38 @@ def test_indirect_regression_with_a_bias_recovers_the_targets():
     regression = IIRLRegression(bias=True)
     regression.train(X, Y)
     assert np.abs(regression.predict(X) - Y).max() < 0.1
+
+
+def known_spectrum(singular_values, n_samples=50, n_dims=3):
+    rng = np.random.RandomState(2)
+    U = np.linalg.qr(rng.randn(n_samples, len(singular_values)))[0]
+    V = np.linalg.qr(rng.randn(10, len(singular_values)))[0].T
+    X = (U * singular_values).dot(V)
+    return X, rng.randn(n_samples, n_dims)
+
+
+@pytest.mark.parametrize(
+    "variance, k",
+    # explained variances (s^2) of 4, 3, 2, 1: 16/30, 25/30, 29/30, 1
+    [(0.1, 1), (0.5, 1), (0.6, 2), (25 / 30, 2), (0.9, 3), (0.99, 4), (1.0, 4)],
+)
+def test_principal_component_regression_keeps_the_explained_variance(variance, k):
+    X, Y = known_spectrum(np.array([4.0, 3.0, 2.0, 1.0]))
+    regression = PCRRegression(variance=variance, bias=False)
+    regression.train(X, Y)
+    assert regression.V.shape[0] == k
+    # least squares on the rank-k truncation of X
+    U, s, Vt = np.linalg.svd(X, full_matrices=False)
+    X_k = (U[:, :k] * s[:k]).dot(Vt[:k])
+    expected = np.linalg.pinv(X_k).dot(Y)
+    np.testing.assert_allclose(regression.R, expected, atol=1e-12)
+    np.testing.assert_allclose(regression.predict(X), X.dot(expected), atol=1e-12)
+
+
+def test_principal_component_regression_without_truncation_is_least_squares():
+    X, Y = regression_data()
+    regression = PCRRegression()
+    regression.train(X, Y)
+    expected = np.linalg.lstsq(np.hstack((X, np.ones((500, 1)))), Y, rcond=None)[0]
+    np.testing.assert_allclose(regression.R, expected, atol=1e-10)
+    np.testing.assert_allclose(regression.predict(X[7]), regression.predict(X)[7])

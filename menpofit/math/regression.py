@@ -12,6 +12,25 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
+def _n_components(variances: NDArray[Any], variance: float | None) -> int:
+    r"""
+    The number of leading components that explain at least the fraction
+    `variance` of the total, from the variances of the components in
+    decreasing order (at least one component; all of them for ``None``).
+    """
+    if variance is None:
+        return len(variances)
+    explained = np.cumsum(variances) / np.sum(variances)
+    return min(int(np.searchsorted(explained, variance)) + 1, len(variances))
+
+
+def _with_bias(x: NDArray[Any], R: NDArray[Any], bias: bool) -> NDArray[Any]:
+    # the weights of a bias are the last row of R
+    if bias:
+        return np.dot(x, R[:-1]) + R[-1]
+    return np.dot(x, R)
+
+
 class IRLRegression(object):
     r"""
     Class for training and applying Incremental Regularized Linear Regression.
@@ -208,9 +227,7 @@ class IRLRegression(object):
         """
         W = self.W
         assert W is not None, "the model has not been trained"
-        if self.bias:
-            return np.dot(x, W[:-1]) + W[-1]
-        return np.dot(x, W)
+        return _with_bias(x, W, self.bias)
 
 
 class IIRLRegression(IRLRegression):
@@ -316,10 +333,17 @@ class PCRRegression(object):
     Class for training and applying Multivariate Linear Regression using
     Principal Component Regression.
 
+    The features (with a column of ones for the bias) are decomposed as
+    ``X = U S V^T`` and the least-squares regression is solved on the
+    leading ``k`` components, ``R = V_k S_k^-1 U_k^T Y``.
+
     Parameters
     ----------
     variance : `float` or ``None``, optional
-        The SVD variance.
+        The fraction of the variance of the features (the sum of the squared
+        singular values) that is kept: the smallest number of components
+        that explain at least this fraction (at least one). If ``None``, all
+        the components with non-zero singular values are kept.
     bias : `bool`, optional
         If ``True``, a bias term is used.
     """
@@ -337,27 +361,19 @@ class PCRRegression(object):
 
         Parameters
         ----------
-        X : ``(n_features, n_samples)`` `ndarray`
+        X : ``(n_samples, n_features)`` `ndarray`
             The array of feature vectors.
-        Y : ``(n_dims, n_samples)`` `ndarray`
+        Y : ``(n_samples, n_dims)`` `ndarray`
             The array of target vectors.
         """
         if self.bias:
             X = np.hstack((X, np.ones((X.shape[0], 1))))
-
-        # Reduce variance
-        U, s, self.V = np.linalg.svd(X, full_matrices=False)
-        if self.variance:
-            variation = np.cumsum(s) / np.sum(s)
-            # Inverted for easier parameter semantics
-            k = np.sum(variation < self.variance)
-            U = U[:, :k]
-            self.V = self.V[:k, :]
-            s = s[:k]
-        S = np.diag(s)
-
-        # Perform PCR
-        self.R = self.V.T.dot(np.linalg.inv(S)).dot(U.T).dot(Y)
+        U, s, V = np.linalg.svd(X, full_matrices=False)
+        # singular values that are zero up to round-off carry no variance
+        s = s[s > s[0] * max(X.shape) * np.finfo(s.dtype).eps]
+        k = _n_components(s**2, self.variance)
+        self.V = V[:k]
+        self.R = (self.V.T / s[:k]).dot(U[:, :k].T.dot(Y))
 
     def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None:
         r"""
@@ -383,21 +399,15 @@ class PCRRegression(object):
 
         Parameters
         ----------
-        x : ``(n_features,)`` `ndarray`
-            The input feature vector.
+        x : ``(n_features,)`` or ``(n_samples, n_features)`` `ndarray`
+            The input feature vector(s).
 
         Returns
         -------
-        prediction : ``(n_dims,)`` `ndarray`
-            The prediction vector.
+        prediction : ``(n_dims,)`` or ``(n_samples, n_dims)`` `ndarray`
+            The prediction vector(s).
         """
-        if self.bias:
-            if len(x.shape) == 1:
-                x = np.hstack((x, np.ones(1)))
-            else:
-                x = np.hstack((x, np.ones((x.shape[0], 1))))
-        x = np.dot(np.dot(x, self.V.T), self.V)
-        return np.dot(x, self.R)
+        return _with_bias(x, self.R, self.bias)
 
 
 class OptimalLinearRegression(object):
