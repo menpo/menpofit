@@ -334,6 +334,7 @@ class UnifiedAAMCLM(object):
                 patch_normalisation=self.patch_normalisation,
                 cosine_mask=self.cosine_mask,
                 context_shape=self.context_shape[j],
+                response_covariance=self.response_covariance,
                 sample_offsets=self.sample_offsets,
                 prefix=scale_prefix,
                 verbose=verbose,
