@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, cast, TYPE_CHECKING
 
 import numpy as np
+from scipy.linalg import cho_factor, cho_solve
 
 from menpofit.base import build_grid
 from menpofit.checks import check_model
@@ -91,7 +92,8 @@ class UnifiedAlgorithm(object):
     def _precompute(self, **kwargs: Any) -> None:
         # Mask Appearance Model
         self._U = self.appearance_model.components.T
-        self._pinv_U = np.linalg.pinv(self._U[self.interface.i_mask, :]).T
+        self._U_m = self._U[self.interface.i_mask, :]
+        self._pinv_U = np.linalg.pinv(self._U_m).T
         # grab appearance model mean
         self.a_bar = self.appearance_model.mean()
         # vectorize it and mask it
@@ -111,6 +113,56 @@ class UnifiedAlgorithm(object):
 
     def _update_warp(self, dp: NDArray[Any]) -> None:
         self.transform._from_vector_inplace(self.transform.as_vector() + dp)
+
+    # The unified cost, with a in [0, 1] weighting the AAM and CLM terms, is
+    #
+    #   a / sigma2 |P e_aam|^2 + (1 - a) / rho2 |e_clm|^2 [+ p^T Lambda^-1 p]
+    #
+    # where P projects out the appearance subspace and the prior term (a
+    # Gaussian prior on the shape weights, none on the similarity) is only
+    # there if ``prior``. Its Gauss-Newton matrix and (negative half) gradient
+    # follow; the step solves gauss_newton_matrix dp = descent_direction.
+
+    def _set_shape_prior(self) -> None:
+        sim_prior = np.zeros((4,))
+        transform_prior = 1 / self.pdm.model.eigenvalues
+        self._j_prior = np.hstack((sim_prior, transform_prior))
+
+    def _gauss_newton_matrix(
+        self, h_aam: NDArray[Any], a: float, prior: bool
+    ) -> NDArray[Any]:
+        h = a * h_aam + (1 - a) * self._h_clm
+        if prior:
+            h = h + np.diag(self._j_prior)
+        return h
+
+    def _descent_direction(
+        self,
+        j_aam: NDArray[Any],
+        e_aam: NDArray[Any],
+        e_clm: NDArray[Any],
+        a: float,
+        prior: bool,
+    ) -> NDArray[Any]:
+        b = a * j_aam.T.dot(e_aam) + (1 - a) * self._j_clm.T.dot(e_clm)
+        if prior:
+            b = b - self._j_prior * self.transform.as_vector()
+        return b
+
+    def _cost(
+        self, e_aam: NDArray[Any], e_clm: NDArray[Any], a: float, prior: bool
+    ) -> float:
+        e_po = e_aam - self._U_m.dot(self._pinv_U.T.dot(e_aam))
+        cost = a * self._inv_sigma2 * e_po.dot(e_po)
+        cost += (1 - a) * self._inv_rho2 * e_clm.dot(e_clm)
+        if prior:
+            p = self.transform.as_vector()
+            cost += p.dot(self._j_prior * p)
+        return float(cost)
+
+    _inv_sigma2: float
+    _h_clm: NDArray[Any]
+    _j_clm: NDArray[Any]
 
     def _precompute_clm(self) -> None:
         global multivariate_normal
@@ -193,17 +245,7 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         self._precompute_clm()
 
         # Unified part --------------------------------------------------------
-
-        # set Prior
-        sim_prior = np.zeros((4,))
-        transform_prior = 1 / self.pdm.model.eigenvalues
-        self._j_prior = np.hstack((sim_prior, transform_prior))
-
-        # compute Unified hessian inverse and jacobian pseudo-inverse
-        h = self._h_aam + self._h_clm
-        self._pinv_j_aam = np.linalg.solve(h, self._j_aam.T)
-        self._pinv_j_clm = np.linalg.solve(h, self._j_clm.T)
-        self._inv_h_prior = np.linalg.inv(h + np.diag(self._j_prior))
+        self._set_shape_prior()
 
     def run(
         self,
@@ -242,11 +284,15 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
             If ``True``, use a Gaussian priors over the latent shape and
             appearance spaces.
             see the reference [1] section 3.1.1 for details.
-        a : `float`, optional
-            The weight in [0, 1] of the AAM term against the CLM term (which
-            get ``a`` and ``1 - a``), on top of their variances. See [1]
-            section 5 equations (25) & (26) and footnote 6. From poor
-            initialisations a larger ``a`` (about 0.75) fits better.
+        a : ``[0, 1]`` `float`, optional
+            Weight of the AAM term against the CLM term. The optimised cost is
+            ``a / sigma2 |P e_aam|^2 + (1 - a) / rho2 |e_clm|^2``, plus
+            ``p^T Lambda^-1 p`` if ``prior``, where ``P`` projects out the
+            appearance subspace, ``sigma2`` is the AAM term's variance (the
+            algorithm's ``appearance_variance``) and ``rho2`` the shape
+            model's noise variance. See [1] section 5 equations (25) & (26)
+            and footnote 6. From poor initialisations a larger ``a`` (about
+            0.75) fits better.
 
         Returns
         -------
@@ -260,9 +306,8 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
             Conference on Computer Vision and Pattern Recognition. 2015.
         """
 
-        # define cost closure
-        def cost_closure(x: NDArray[Any], y: NDArray[Any], a: float) -> float:
-            return a * x.T.dot(x) + y.T.dot(y)
+        # the Gauss-Newton matrix is fixed: factorise it once
+        h_factor = cho_factor(self._gauss_newton_matrix(self._h_aam, a, prior))
 
         # initialize transform
         self.transform.set_target(initial_shape)
@@ -288,19 +333,12 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         # update costs
         costs: list[float] | None = None
         if return_costs:
-            costs = [cost_closure(e_aam, e_clm, a)]
+            costs = [self._cost(e_aam, e_clm, a, prior)]
 
         while k < max_iters and eps > self.eps:
             # compute gauss-newton parameter updates
-            if prior:
-                b = (
-                    self._j_prior * self.transform.as_vector()
-                    - a * self._j_aam.T.dot(e_aam)
-                    - (1 - a) * self._j_clm.T.dot(e_clm)
-                )
-                dp = -self._inv_h_prior.dot(b)
-            else:
-                dp = self._pinv_j_aam.dot(e_aam) + self._pinv_j_clm.dot(e_clm)
+            b = self._descent_direction(self._j_aam, e_aam, e_clm, a, prior)
+            dp = cho_solve(h_factor, b)
 
             # update warp
             target = self.transform.target
@@ -322,7 +360,7 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
 
             # update costs
             if costs is not None:
-                costs.append(cost_closure(e_aam, e_clm, a))
+                costs.append(self._cost(e_aam, e_clm, a, prior))
 
             # test convergence
             eps = np.abs(np.linalg.norm(target.points - self.transform.target.points))
@@ -361,12 +399,7 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         self._precompute_clm()
 
         # Unified part --------------------------------------------------------
-
-        # set Prior
-        sim_prior = np.zeros((4,))
-        transform_prior = 1 / self.pdm.model.eigenvalues
-        self._j_prior = np.hstack((sim_prior, transform_prior))
-        self._h_prior = np.diag(self._j_prior)
+        self._set_shape_prior()
 
     def run(
         self,
@@ -405,11 +438,15 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
             If ``True``, use a Gaussian priors over the latent shape and
             appearance spaces.
             see the reference [1] section 3.1.1 for details.
-        a : `float`, optional
-            The weight in [0, 1] of the AAM term against the CLM term (which
-            get ``a`` and ``1 - a``), on top of their variances. See [1]
-            section 5 equations (25) & (26) and footnote 6. From poor
-            initialisations a larger ``a`` (about 0.75) fits better.
+        a : ``[0, 1]`` `float`, optional
+            Weight of the AAM term against the CLM term. The optimised cost is
+            ``a / sigma2 |P e_aam|^2 + (1 - a) / rho2 |e_clm|^2``, plus
+            ``p^T Lambda^-1 p`` if ``prior``, where ``P`` projects out the
+            appearance subspace, ``sigma2`` is the AAM term's variance (the
+            algorithm's ``appearance_variance``) and ``rho2`` the shape
+            model's noise variance. See [1] section 5 equations (25) & (26)
+            and footnote 6. From poor initialisations a larger ``a`` (about
+            0.75) fits better.
 
         Returns
         -------
@@ -422,10 +459,6 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
             parts-based deformable model fitting." Proceedings of the IEEE
             Conference on Computer Vision and Pattern Recognition. 2015.
         """
-
-        # define cost closure
-        def cost_closure(x: NDArray[Any], y: NDArray[Any], a: float) -> float:
-            return a * x.T.dot(x) + y.T.dot(y)
 
         # initialize transform
         self.transform.set_target(initial_shape)
@@ -458,7 +491,7 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         # update costs
         costs: list[float] | None = None
         if return_costs:
-            costs = [cost_closure(e_aam, e_clm, a)]
+            costs = [self._cost(e_aam, e_clm, a, prior)]
 
         while k < max_iters and eps > self.eps:
             # compute model gradient
@@ -472,19 +505,9 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
             h_aam = j_aam.T.dot(j)
 
             # compute Gauss-Newton parameter updates
-            if prior:
-                h = a * h_aam + (1 - a) * self._h_clm + self._h_prior
-                b = (
-                    self._j_prior * self.transform.as_vector()
-                    - a * j_aam.T.dot(e_aam)
-                    - (1 - a) * self._j_clm.T.dot(e_clm)
-                )
-                dp = -np.linalg.solve(h, b)
-            else:
-                dp = np.linalg.solve(
-                    a * h_aam + (1 - a) * self._h_clm,
-                    a * j_aam.T.dot(e_aam) + (1 - a) * self._j_clm.T.dot(e_clm),
-                )
+            h = self._gauss_newton_matrix(h_aam, a, prior)
+            b = self._descent_direction(j_aam, e_aam, e_clm, a, prior)
+            dp = cho_solve(cho_factor(h), b)
 
             # update warp
             target = self.transform.target
@@ -509,7 +532,7 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
 
             # update costs
             if costs is not None:
-                costs.append(cost_closure(e_aam, e_clm, a))
+                costs.append(self._cost(e_aam, e_clm, a, prior))
 
             # test convergence
             eps = np.abs(np.linalg.norm(target.points - self.transform.target.points))
