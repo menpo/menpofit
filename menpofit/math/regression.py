@@ -256,7 +256,11 @@ class IIRLRegression(IRLRegression):
         The trained weights `W` then have the offset ``-b W`` as their last
         row.
     alpha2 : `float`, optional
-        The regularization parameter of the Hessian ``J J^T``.
+        The regularization parameter of the Hessian ``J J^T``. It is absolute,
+        so it depends on the scale of the features: the default suits pixel
+        features in ``[0, 1]`` and keeps the pseudo-inverse from amplifying the
+        near-zero singular values of ``J`` (``J`` has at most the rank of the
+        training displacements).
     incrementable : `bool`, optional
         If ``True``, then the regression model will have the ability to get
         incremented.
@@ -266,7 +270,7 @@ class IIRLRegression(IRLRegression):
         self,
         alpha: float = 0,
         bias: bool = True,
-        alpha2: float = 0,
+        alpha2: float = 1e-4,
         incrementable: bool = False,
     ) -> None:
         super(IIRLRegression, self).__init__(

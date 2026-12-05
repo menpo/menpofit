@@ -408,7 +408,10 @@ class FullyParametricProjectOutGaussNewton(ParametricAppearanceProjectOut):
     bias : `bool`, optional
         Flag that controls whether to use a bias term.
     alpha2 : `float`, optional
-        The regularization parameter of the Hessian matrix.
+        The regularization parameter of the Hessian matrix ``J J^T``. It is
+        absolute, so it depends on the scale of the features: the default
+        suits pixel features in ``[0, 1]`` and keeps the pseudo-inverse
+        from amplifying the near-zero singular values of ``J``.
     """
 
     def __init__(
@@ -421,7 +424,7 @@ class FullyParametricProjectOutGaussNewton(ParametricAppearanceProjectOut):
         compute_error: Callable[..., float] = euclidean_bb_normalised_error,
         alpha: float = 0,
         bias: bool = True,
-        alpha2: float = 0,
+        alpha2: float = 1e-4,
     ) -> None:
         super(FullyParametricProjectOutGaussNewton, self).__init__(
             shape_model_cls=shape_model_cls, appearance_model_cls=appearance_model_cls
