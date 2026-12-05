@@ -40,10 +40,12 @@ class Residual(object):
         image : `menpo.image.Image`
             The image to calculate the gradients for
         forward : `tuple` or ``None``, optional
-            A `tuple` containing the extra weights required for the function
-            `warp` (which should be passed as a function handle), i.e.
-            ``(`menpo.image.Image`, `menpo.transform.AlignableTransform>`)``. If
-            ``None``, then the optimization algorithm is assumed to be inverse.
+            ``(template, transform)`` in the forward additive algorithm: the
+            gradient of the input image is computed and warped into the
+            template frame by `transform`. ``None`` when `image` is already in
+            the template frame (the template in inverse compositional, the
+            warped image in forward compositional): its gradient is computed
+            and set to zero on the boundary of its mask.
         """
         if forward:
             # Calculate the gradient over the image
@@ -141,6 +143,12 @@ class Residual(object):
             used.
         dW_dp : `ndarray`
             The Jacobian of the warp.
+        forward : `tuple` or ``None``, optional
+            ``(template, transform)`` in the forward additive algorithm, where
+            `image` is the input image and the steepest descent images are
+            those of the image warped by the current `transform`. ``None``
+            when `image` is already in the template frame: the template in
+            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
@@ -256,10 +264,11 @@ class SSD(Residual):
         dW_dp : `ndarray`
             The Jacobian of the warp.
         forward : `tuple` or ``None``, optional
-            A `tuple` containing the extra weights required for the function
-            `warp` (which should be passed as a function handle), i.e.
-            ``(`menpo.image.Image`, `menpo.transform.AlignableTransform>`)``. If
-            ``None``, then the optimization algorithm is assumed to be inverse.
+            ``(template, transform)`` in the forward additive algorithm, where
+            `image` is the input image and the steepest descent images are
+            those of the image warped by the current `transform`. ``None``
+            when `image` is already in the template frame: the template in
+            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
@@ -428,10 +437,11 @@ class FourierSSD(Residual):
         dW_dp : `ndarray`
             The Jacobian of the warp.
         forward : `tuple` or ``None``, optional
-            A `tuple` containing the extra weights required for the function
-            `warp` (which should be passed as a function handle), i.e.
-            ``(`menpo.image.Image`, `menpo.transform.AlignableTransform>`)``. If
-            ``None``, then the optimization algorithm is assumed to be inverse.
+            ``(template, transform)`` in the forward additive algorithm, where
+            `image` is the input image and the steepest descent images are
+            those of the image warped by the current `transform`. ``None``
+            when `image` is already in the template frame: the template in
+            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
@@ -608,10 +618,11 @@ class ECC(Residual):
         dW_dp : `ndarray`
             The Jacobian of the warp.
         forward : `tuple` or ``None``, optional
-            A `tuple` containing the extra weights required for the function
-            `warp` (which should be passed as a function handle), i.e.
-            ``(`menpo.image.Image`, `menpo.transform.AlignableTransform>`)``. If
-            ``None``, then the optimization algorithm is assumed to be inverse.
+            ``(template, transform)`` in the forward additive algorithm, where
+            `image` is the input image and the steepest descent images are
+            those of the image warped by the current `transform`. ``None``
+            when `image` is already in the template frame: the template in
+            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
@@ -797,10 +808,11 @@ class GradientImages(Residual):
         dW_dp : `ndarray`
             The Jacobian of the warp.
         forward : `tuple` or ``None``, optional
-            A `tuple` containing the extra weights required for the function
-            `warp` (which should be passed as a function handle), i.e.
-            ``(`menpo.image.Image`, `menpo.transform.AlignableTransform>`)``. If
-            ``None``, then the optimization algorithm is assumed to be inverse.
+            ``(template, transform)`` in the forward additive algorithm, where
+            `image` is the input image and the steepest descent images are
+            those of the image warped by the current `transform`. ``None``
+            when `image` is already in the template frame: the template in
+            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
@@ -979,10 +991,11 @@ class GradientCorrelation(Residual):
         dW_dp : `ndarray`
             The Jacobian of the warp.
         forward : `tuple` or ``None``, optional
-            A `tuple` containing the extra weights required for the function
-            `warp` (which should be passed as a function handle), i.e.
-            ``(`menpo.image.Image`, `menpo.transform.AlignableTransform>`)``. If
-            ``None``, then the optimization algorithm is assumed to be inverse.
+            ``(template, transform)`` in the forward additive algorithm, where
+            `image` is the input image and the steepest descent images are
+            those of the image warped by the current `transform`. ``None``
+            when `image` is already in the template frame: the template in
+            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
