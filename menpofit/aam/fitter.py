@@ -362,11 +362,9 @@ class SupervisedDescentAAMFitter(SupervisedDescentFitter):
         boxes.
     perturb_from_gt_bounding_box : `callable`, optional
         The function that will be used to generate the perturbations.
-    batch_size : `int` or ``None``, optional
-        If an `int` is provided, then the training is performed in an
-        incremental fashion on image batches of size equal to the provided
-        value. If ``None``, then the training is performed directly on the
-        all the images.
+    batch_size : ``None``, optional
+        Must be ``None``: a cascade cannot be trained incrementally (in
+        batches), see :meth:`SupervisedDescentFitter.increment`.
     verbose : `bool`, optional
         If ``True``, then the progress of training will be printed.
     """

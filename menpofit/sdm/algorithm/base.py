@@ -25,13 +25,20 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
+NO_INCREMENTAL_TRAINING = (
+    "A supervised descent cascade cannot be trained incrementally: each level is "
+    "trained on the shapes estimated by the levels before it, so incrementing "
+    "level k changes the inputs of level k + 1 for the samples already seen and "
+    "cannot equal training on all of them. Train a new model instead."
+)
+
+
 class Regressor(Protocol):
     r"""
     What a cascaded-regression algorithm needs of each of its regressors.
     """
 
     def train(self, X: NDArray[Any], Y: NDArray[Any]) -> None: ...
-    def increment(self, X: NDArray[Any], Y: NDArray[Any]) -> None: ...
     def predict(self, x: NDArray[Any]) -> NDArray[Any]: ...
 
 
@@ -88,12 +95,7 @@ class BaseSupervisedDescentAlgorithm(object):
             The `list` of current shapes that correspond to the images.
         """
         return self._train(
-            images,
-            gt_shapes,
-            current_shapes,
-            increment=False,
-            prefix=prefix,
-            verbose=verbose,
+            images, gt_shapes, current_shapes, prefix=prefix, verbose=verbose
         )
 
     def increment(
@@ -105,49 +107,29 @@ class BaseSupervisedDescentAlgorithm(object):
         verbose: bool = False,
     ) -> list[list[PointCloud]]:
         r"""
-        Method to increment the model with the set of current shapes.
+        Incrementing a trained cascade is not supported.
 
-        Parameters
-        ----------
-        images : `list` of `menpo.image.Image`
-            The `list` of training images.
-        gt_shapes : `list` of `menpo.shape.PointCloud`
-            The `list` of ground truth shapes that correspond to the images.
-        current_shapes : `list` of `menpo.shape.PointCloud`
-            The `list` of current shapes that correspond to the images.
-        prefix : `str`, optional
-            The prefix to use when printing information.
-        verbose : `bool`, optional
-            If ``True``, then information is printed during training.
+        Each level is trained on the shapes estimated by the levels before it,
+        so incrementing level ``k`` changes the inputs of level ``k + 1`` for
+        the samples already seen: an incremented cascade cannot equal the
+        cascade trained on all the samples.
 
-        Returns
-        -------
-        current_shapes : `list` of `menpo.shape.PointCloud`
-            The `list` of current shapes that correspond to the images.
+        Raises
+        ------
+        NotImplementedError
+            Always.
         """
-        return self._train(
-            images,
-            gt_shapes,
-            current_shapes,
-            increment=True,
-            prefix=prefix,
-            verbose=verbose,
-        )
+        raise NotImplementedError(NO_INCREMENTAL_TRAINING)
 
     def _train(
         self,
         images: list[Image],
         gt_shapes: list[PointCloud],
         current_shapes: list[list[PointCloud]],
-        increment: bool = False,
         prefix: str = "",
         verbose: bool = False,
     ) -> list[list[PointCloud]]:
-        if not increment:
-            # Reset the regressors
-            self.regressors = []
-        elif increment and not (hasattr(self, "regressors") and self.regressors):
-            raise ValueError("Algorithm must be trained before it can be incremented.")
+        self.regressors = []
 
         n_perturbations = len(current_shapes[0])
         template_shape = gt_shapes[0]
@@ -172,12 +154,9 @@ class BaseSupervisedDescentAlgorithm(object):
                     "{}(Iteration {}) - Performing regression".format(prefix, k)
                 )
 
-            if not increment:
-                r = self._regressor_cls()
-                r.train(features, delta_x)
-                self.regressors.append(r)
-            else:
-                self.regressors[k].increment(features, delta_x)
+            r = self._regressor_cls()
+            r.train(features, delta_x)
+            self.regressors.append(r)
 
             # Estimate delta_points
             estimated_delta_x = self.regressors[k].predict(features)
