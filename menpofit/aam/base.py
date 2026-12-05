@@ -578,7 +578,7 @@ class AAM(object):
 
     def build_fitter_interfaces(
         self, sampling: Sequence[Sampling]
-    ) -> list[LucasKanadeBaseInterface]:
+    ) -> list[LucasKanadeBaseInterface[Any]]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface. It
         only applies in case you wish to fit the AAM with a Lucas-Kanade
@@ -597,7 +597,7 @@ class AAM(object):
         fitter_interfaces : `list`
             The `list` of Lucas-Kanade interface per scale.
         """
-        interfaces: list[LucasKanadeBaseInterface] = []
+        interfaces: list[LucasKanadeBaseInterface[Any]] = []
         for am, sm, s in zip(self.appearance_models, self.shape_models, sampling):
             template = _mean_masked_image(am)
             md_transform = OrthoMDTransform(
@@ -963,7 +963,7 @@ class LinearAAM(AAM):
 
     def build_fitter_interfaces(
         self, sampling: Sequence[Sampling]
-    ) -> list[LucasKanadeBaseInterface]:
+    ) -> list[LucasKanadeBaseInterface[Any]]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface. It
         only applies in case you wish to fit the AAM with a Lucas-Kanade
@@ -982,7 +982,7 @@ class LinearAAM(AAM):
         fitter_interfaces : `list`
             The `list` of Lucas-Kanade interface per scale.
         """
-        interfaces: list[LucasKanadeBaseInterface] = []
+        interfaces: list[LucasKanadeBaseInterface[Any]] = []
         for am, sm, s in zip(self.appearance_models, self.shape_models, sampling):
             template = _mean_masked_image(am)
             # This is pretty hacky as we just steal the OrthoPDM's PCAModel
@@ -1166,7 +1166,7 @@ class LinearMaskedAAM(AAM):
 
     def build_fitter_interfaces(
         self, sampling: Sequence[Sampling]
-    ) -> list[LucasKanadeBaseInterface]:
+    ) -> list[LucasKanadeBaseInterface[Any]]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface. It
         only applies in case you wish to fit the AAM with a Lucas-Kanade
@@ -1185,7 +1185,7 @@ class LinearMaskedAAM(AAM):
         fitter_interfaces : `list`
             The `list` of Lucas-Kanade interface per scale.
         """
-        interfaces: list[LucasKanadeBaseInterface] = []
+        interfaces: list[LucasKanadeBaseInterface[Any]] = []
         for am, sm, s in zip(self.appearance_models, self.shape_models, sampling):
             template = _mean_masked_image(am)
             # This is pretty hacky as we just steal the OrthoPDM's PCAModel
@@ -1345,7 +1345,7 @@ class PatchAAM(AAM):
 
     def build_fitter_interfaces(
         self, sampling: Sequence[Sampling]
-    ) -> list[LucasKanadeBaseInterface]:
+    ) -> list[LucasKanadeBaseInterface[Any]]:
         r"""
         Method that builds the correct Lucas-Kanade fitting interface. It
         only applies in case you wish to fit the AAM with a Lucas-Kanade
@@ -1364,7 +1364,7 @@ class PatchAAM(AAM):
         fitter_interfaces : `list`
             The `list` of Lucas-Kanade interface per scale.
         """
-        interfaces: list[LucasKanadeBaseInterface] = []
+        interfaces: list[LucasKanadeBaseInterface[Any]] = []
         for j, (am, sm, s) in enumerate(
             zip(self.appearance_models, self.shape_models, sampling)
         ):

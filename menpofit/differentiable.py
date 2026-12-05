@@ -131,6 +131,17 @@ class ParametricWarp(Protocol):
     def d_dp(self, points: NDArray[Any] | None, /) -> NDArray[Any]: ...
 
 
+if TYPE_CHECKING:
+    from typing_extensions import TypeVar
+
+    #: The warp a fitting interface drives (a :map:`ParametricWarp`, the default, so a bare interface drives any)
+    WarpT = TypeVar("WarpT", bound=ParametricWarp, default=ParametricWarp)
+else:
+    from typing import TypeVar
+
+    WarpT = TypeVar("WarpT")
+
+
 class AlignmentWarp(Protocol):
     r"""
     What the model-driven transforms need of the alignment transform that they

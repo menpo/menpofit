@@ -108,6 +108,12 @@ takes ``points``, and ``LucasKanadePatchBaseInterface.steepest_descent_images`` 
 Only calls that pass these by keyword change. The ``ParametricWarp`` and ``AlignmentWarp`` protocols take their
 arguments positionally.
 
+The Lucas-Kanade interfaces of the AAMs and ATMs are generic in the warp they drive (`#150`_):
+``LucasKanadeStandardInterface[OrthoMDTransform]`` (what an AAM builds), ``LucasKanadeLinearInterface`` (a
+``LinearOrthoMDTransform``) and ``LucasKanadePatchInterface`` (an ``OrthoPDM``), so ``interface.transform`` is
+that warp to a type checker. ``shape_model`` is one method of ``LucasKanadeBaseInterface`` for all of them (the
+model of the PDM of a model driven transform, or of the PDM), and a ``TypeError`` for any other warp.
+
 ``noisy_alignment_similarity_transform`` takes an ``int`` ``noise_percentage`` (it raised a ``TypeError``), and
 ``compute_statistical_measures`` gives Python ``float`` values rather than numpy scalars, as annotated.
 
@@ -119,6 +125,7 @@ for such an image (menpo/menpo#923). This works with menpo 0.13 before and after
 
 Github Pull Requests
 ....................
+- `#150`_ The Lucas-Kanade interfaces are generic in their warp (@patricksnape)
 - `#145`_ Masks are menpo Images, not BooleanImages (@patricksnape)
 - `#144`_ Ship ``py.typed``, so that type checkers use the annotations (@patricksnape)
 - `#142`_ Annotate every function and check the types in CI (@patricksnape)
@@ -136,3 +143,4 @@ Github Pull Requests
 .. _#144: https://github.com/menpo/menpofit/pull/144
 .. _#145: https://github.com/menpo/menpofit/pull/145
 .. _#142: https://github.com/menpo/menpofit/pull/142
+.. _#150: https://github.com/menpo/menpofit/pull/150
