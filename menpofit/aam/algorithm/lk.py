@@ -1257,17 +1257,14 @@ class LucasKanade(object):
         Je = J_m.T.dot(e_m) - GM.T.dot(self.pinv_A_m.dot(e_m))
         return H, Je
 
-    #: whether the warp is composed with the inverse of the increment, not with it
-    _inverse_composition = False
-
     def _map_shape_parameters(self) -> NDArray[Any]:
         # the current shape parameters: the MAP solution of the increment has the prior on those after the update
         return self.transform.as_vector()
 
     def _map_parameter_jacobian(self) -> NDArray[Any]:
         # K, the first order change of the parameters per unit of the increment: the parameters after the update
-        # are p + K dp
-        return self.interface.parameter_jacobian(inverse=self._inverse_composition)
+        # are p + K dp. Each algorithm's, as it updates its warp (_update_warp)
+        raise NotImplementedError
 
     def _appearance_instance(self, weights: NDArray[Any]) -> Image:
         instance = self.appearance_model.instance(weights)
@@ -1433,6 +1430,9 @@ class ProjectOutForwardCompositional(ProjectOut):
         # update warp based on forward composition
         self.interface.compose_warp(self.dp, inverse=False)
 
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=False)
+
     def __str__(self) -> str:
         return "Project-Out Forward Compositional Algorithm"
 
@@ -1441,8 +1441,6 @@ class ProjectOutInverseCompositional(ProjectOut):
     r"""
     Project-out Inverse Compositional (POIC) Gauss-Newton algorithm.
     """
-
-    _inverse_composition = True
 
     def _precompute(self) -> None:
         # call super method
@@ -1475,6 +1473,9 @@ class ProjectOutInverseCompositional(ProjectOut):
     def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.interface.compose_warp(self.dp, inverse=True)
+
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=True)
 
     def __str__(self) -> str:
         return "Project-Out Inverse Compositional Algorithm"
@@ -1692,6 +1693,9 @@ class SimultaneousForwardCompositional(Simultaneous):
         # update warp based on forward composition
         self.interface.compose_warp(self.dp, inverse=False)
 
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=False)
+
     def __str__(self) -> str:
         return "Simultaneous Forward Compositional Algorithm"
 
@@ -1700,8 +1704,6 @@ class SimultaneousInverseCompositional(Simultaneous):
     r"""
     Simultaneous Inverse Compositional (SIC) Gauss-Newton algorithm.
     """
-
-    _inverse_composition = True
 
     def _precompute(self) -> None:
         super()._precompute()
@@ -1722,6 +1724,9 @@ class SimultaneousInverseCompositional(Simultaneous):
     def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.interface.compose_warp(self.dp, inverse=True)
+
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=True)
 
     def __str__(self) -> str:
         return "Simultaneous Inverse Compositional Algorithm"
@@ -1906,6 +1911,9 @@ class AlternatingForwardCompositional(Alternating):
         # update warp based on forward composition
         self.interface.compose_warp(self.dp, inverse=False)
 
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=False)
+
     def __str__(self) -> str:
         return "Alternating Forward Compositional Algorithm"
 
@@ -1914,8 +1922,6 @@ class AlternatingInverseCompositional(Alternating):
     r"""
     Alternating Inverse Compositional (AIC) Gauss-Newton algorithm.
     """
-
-    _inverse_composition = True
 
     def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped appearance model gradient
@@ -1926,6 +1932,9 @@ class AlternatingInverseCompositional(Alternating):
     def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.interface.compose_warp(self.dp, inverse=True)
+
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=True)
 
     def __str__(self) -> str:
         return "Alternating Inverse Compositional Algorithm"
@@ -2091,6 +2100,9 @@ class ModifiedAlternatingForwardCompositional(ModifiedAlternating):
         # update warp based on forward composition
         self.interface.compose_warp(self.dp, inverse=False)
 
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=False)
+
     def __str__(self) -> str:
         return "Modified Alternating Forward Compositional Algorithm"
 
@@ -2099,8 +2111,6 @@ class ModifiedAlternatingInverseCompositional(ModifiedAlternating):
     r"""
     Modified Alternating Inverse Compositional (MAIC) Gauss-Newton algorithm
     """
-
-    _inverse_composition = True
 
     def _compute_jacobian(self) -> NDArray[Any]:
         # compute warped appearance model gradient
@@ -2111,6 +2121,9 @@ class ModifiedAlternatingInverseCompositional(ModifiedAlternating):
     def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.interface.compose_warp(self.dp, inverse=True)
+
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=True)
 
     def __str__(self) -> str:
         return "Modified Alternating Inverse Compositional Algorithm"
@@ -2288,6 +2301,9 @@ class WibergForwardCompositional(Wiberg):
         # update warp based on forward composition
         self.interface.compose_warp(self.dp, inverse=False)
 
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=False)
+
     def __str__(self) -> str:
         return "Wiberg Forward Compositional Algorithm"
 
@@ -2296,8 +2312,6 @@ class WibergInverseCompositional(Wiberg):
     r"""
     Wiberg Inverse Compositional (WIC) Gauss-Newton algorithm.
     """
-
-    _inverse_composition = True
 
     def _precompute(self) -> None:
         super()._precompute()
@@ -2318,6 +2332,9 @@ class WibergInverseCompositional(Wiberg):
     def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.interface.compose_warp(self.dp, inverse=True)
+
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=True)
 
     def __str__(self) -> str:
         return "Wiberg Inverse Compositional Algorithm"

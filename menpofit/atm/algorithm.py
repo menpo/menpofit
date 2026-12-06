@@ -305,17 +305,14 @@ class LucasKanade(object):
         # no prior on the global (similarity) parameters, which place the shape in the image (as the CLMs have)
         self.s2_inv_L = np.hstack((np.zeros(self.n - len(L)), s2 / L))
 
-    #: whether the warp is composed with the inverse of the increment, not with it
-    _inverse_composition = False
-
     def _map_shape_parameters(self) -> NDArray[Any]:
         # the current shape parameters: the MAP solution of the increment has the prior on those after the update
         return self.transform.as_vector()
 
     def _map_parameter_jacobian(self) -> NDArray[Any]:
         # K, the first order change of the parameters per unit of the increment: the parameters after the update
-        # are p + K dp
-        return self.interface.parameter_jacobian(inverse=self._inverse_composition)
+        # are p + K dp. Each algorithm's, as it updates its warp (_update_warp)
+        raise NotImplementedError
 
 
 class Compositional(LucasKanade):
@@ -467,6 +464,9 @@ class ForwardCompositional(Compositional):
         # update warp based on forward composition
         self.interface.compose_warp(self.dp, inverse=False)
 
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=False)
+
     def __str__(self) -> str:
         return "Forward Compositional Algorithm"
 
@@ -475,8 +475,6 @@ class InverseCompositional(Compositional):
     r"""
     Inverse Compositional (IC) Gauss-Newton algorithm.
     """
-
-    _inverse_composition = True
 
     def _precompute(self) -> None:
         # call super method
@@ -507,6 +505,9 @@ class InverseCompositional(Compositional):
     def _update_warp(self) -> None:
         # update warp based on inverse composition
         self.interface.compose_warp(self.dp, inverse=True)
+
+    def _map_parameter_jacobian(self) -> NDArray[Any]:
+        return self.interface.parameter_jacobian(inverse=True)
 
     def __str__(self) -> str:
         return "Inverse Compositional Algorithm"
