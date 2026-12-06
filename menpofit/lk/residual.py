@@ -255,7 +255,7 @@ class SSD(Residual):
         # gradient: dims x ch x h x w
         # dw_dp:    dims x    x h x w x params
         # sdi:             ch x h x w x params
-        sdi = np.einsum("dc...,d...p->c...p", nabla, dW_dp)
+        sdi = np.einsum("dc...,d...p->c...p", nabla, np.ascontiguousarray(dW_dp))
 
         if self._kernel is None:
             # reshape steepest descent images
@@ -426,7 +426,7 @@ class FourierSSD(Residual):
         # gradient: dims x ch x h x w
         # dw_dp:    dims x    x h x w x params
         # sdi:             ch x h x w x params
-        sdi = np.einsum("dc...,d...p->c...p", nabla, dW_dp)
+        sdi = np.einsum("dc...,d...p->c...p", nabla, np.ascontiguousarray(dW_dp))
 
         # compute steepest descent images fft
         # fft_sdi:  ch x h x w x params
@@ -614,7 +614,7 @@ class ECC(Residual):
         # gradient: dims x ch x pixels
         # dw_dp:    dims x    x pixels x params
         # sdi:             ch x pixels x params
-        sdi = np.einsum("dc...,d...p->c...p", grad_pixels, dW_dp)
+        sdi = np.einsum("dc...,d...p->c...p", grad_pixels, np.ascontiguousarray(dW_dp))
 
         # reshape steepest descent images
         # sdi: (ch x pixels) x params
