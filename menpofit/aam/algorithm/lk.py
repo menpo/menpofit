@@ -815,12 +815,10 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
             The vectorized gradients of the image.
         """
         pixels = image.pixels
-        patches = pixels.reshape((-1,) + self.patch_shape)
-        if patches.dtype == np.uint8:
-            raise TypeError("Attempting to take the gradient on a uint8 image.")
-        # the gradient of every patch within it (not between the parts), in one call: the y gradients of all the
-        # patches then the x gradients, as menpo.feature.gradient gives them one patch (channel) at a time
-        nabla = np.concatenate(np.gradient(patches, axis=(1, 2), edge_order=1))
+        # the gradient of every patch within it (not between the parts): each patch a channel, the y gradients of
+        # all the patches then the x gradients
+        nabla = fast_gradient(pixels.reshape((-1,) + self.patch_shape))
+        assert isinstance(nabla, np.ndarray)  # an array in gives an array out
         return nabla.reshape((2,) + pixels.shape)
 
     def _structure_of(
