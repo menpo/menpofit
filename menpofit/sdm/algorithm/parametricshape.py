@@ -10,7 +10,6 @@ from menpofit.math import (
     IIRLRegression,
     IRLRegression,
     PCRRegression,
-    OptimalLinearRegression,
     OPPRegression,
 )
 from menpofit.modelinstance import OrthoPDM
@@ -260,55 +259,6 @@ class ParametricShapeGaussNewton(ParametricShapeSDAlgorithm):
 
         self._regressor_cls = partial(
             IIRLRegression, alpha=alpha, bias=bias, alpha2=alpha2
-        )
-        self.patch_shape = patch_shape
-        self.patch_features = patch_features
-        self.n_iterations = n_iterations
-        self._compute_error = compute_error
-
-
-class ParametricShapeOptimalRegression(ParametricShapeSDAlgorithm):
-    r"""
-    Class for training a cascaded-regression algorithm that employs a parametric
-    shape model using Multivariate Linear Regression with optimal
-    reconstructions (:map:`OptimalLinearRegression`).
-
-    Parameters
-    ----------
-    patch_features : `callable`, optional
-        The features to be extracted from the patches of an image.
-    patch_shape : `(int, int)`, optional
-        The shape of the extracted patches.
-    n_iterations : `int`, optional
-        The number of iterations (cascades).
-    shape_model_cls : `subclass` of :map:`PDM`, optional
-        The class to be used for building the shape model. The most common
-        choice is :map:`OrthoPDM`.
-    compute_error : `callable`, optional
-        The function to be used for computing the fitting error when training
-        each cascade.
-    variance : `float` or ``None``, optional
-        The SVD variance.
-    bias : `bool`, optional
-        Flag that controls whether to use a bias term.
-    """
-
-    def __init__(
-        self,
-        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
-        patch_shape: tuple[int, ...] = (17, 17),
-        n_iterations: int = 3,
-        shape_model_cls: Callable[[list[PointCloud]], ParametricWarp] = OrthoPDM,
-        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
-        variance: float | None = None,
-        bias: bool = True,
-    ) -> None:
-        super(ParametricShapeOptimalRegression, self).__init__(
-            shape_model_cls=shape_model_cls
-        )
-
-        self._regressor_cls = partial(
-            OptimalLinearRegression, variance=variance, bias=bias
         )
         self.patch_shape = patch_shape
         self.patch_features = patch_features

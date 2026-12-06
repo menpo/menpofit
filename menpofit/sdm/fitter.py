@@ -67,7 +67,6 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
         :map:`NonParametricNewton`            :map:`IRLRegression`
         :map:`NonParametricGaussNewton`       :map:`IIRLRegression`
         :map:`NonParametricPCRRegression`     :map:`PCRRegression`
-        :map:`NonParametricOptimalRegression` :map:`OptimalLinearRegression`
         :map:`NonParametricOPPRegression`     :map:`OPPRegression`
         ===================================== ==============================
 
@@ -79,7 +78,6 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
         :map:`ParametricShapeNewton`            :map:`IRLRegression`
         :map:`ParametricShapeGaussNewton`       :map:`IIRLRegression`
         :map:`ParametricShapePCRRegression`     :map:`PCRRegression`
-        :map:`ParametricShapeOptimalRegression` :map:`OptimalLinearRegression`
         :map:`ParametricShapeOPPRegression`     :map:`ParametricShapeOPPRegression`
         ======================================= ===================================
 
