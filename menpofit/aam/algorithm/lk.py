@@ -1173,7 +1173,7 @@ class LucasKanade(object):
         The weight :math:`s^2` of the shape and appearance priors of MAP inference, relative to the sum of squared
         residuals: the cost is :math:`\|r\|^2 + s^2 p^T \Lambda_s^{-1} p + s^2 c^T \Lambda_a^{-1} c`. It is the
         residual variance of an unseen image, tempered for the correlation of its pixels; the AAM fitters take it
-        from the AAM's held-out residual (:meth:`HeldOutResidual.prior_weight`). If ``None``, the appearance
+        from the AAM's held-out residual (:meth:`HeldOutResidual.tempered_variance`). If ``None``, the appearance
         model's noise variance, which is the training images' residual variance, so the priors are weaker than
         they should be.
     """

@@ -33,7 +33,7 @@ def test_the_variance_and_dimensions_of_independent_noise():
     assert residual.variance[0] == pytest.approx(sigma2 + 300 / d, rel=0.1)
     assert residual.effective_dimensions[3] == pytest.approx(d, rel=0.15)
     # so (almost) no tempering: the weight is the variance
-    assert residual.prior_weight(3) == pytest.approx(sigma2, rel=0.2)
+    assert residual.tempered_variance(3) == pytest.approx(sigma2, rel=0.2)
 
 
 def test_correlated_noise_has_fewer_effective_dimensions():
@@ -45,12 +45,12 @@ def test_correlated_noise_has_fewer_effective_dimensions():
         low_rank_plus_noise(noise), max_components=10
     )
     assert residual.effective_dimensions[3] == pytest.approx(d / block, rel=0.15)
-    assert residual.prior_weight(3) == pytest.approx(
+    assert residual.tempered_variance(3) == pytest.approx(
         residual.variance[3] * d / residual.effective_dimensions[3]
     )
     # a fit that samples half of the dimensions has half the tempering
-    assert residual.prior_weight(3, n_sampled=d // 2) == pytest.approx(
-        residual.prior_weight(3) / 2
+    assert residual.tempered_variance(3, n_sampled=d // 2) == pytest.approx(
+        residual.tempered_variance(3) / 2
     )
 
 
@@ -59,7 +59,7 @@ def test_the_variance_decreases_with_the_components_and_beyond_them_is_the_last(
     residual = HeldOutResidual.init_from_samples(rng.randn(30, 50), max_components=5)
     assert residual.max_components == 5
     assert np.all(np.diff(residual.variance) <= 0)
-    assert residual.prior_weight(40) == residual.prior_weight(5)
+    assert residual.tempered_variance(40) == residual.tempered_variance(5)
 
 
 def test_too_few_samples_is_an_error():
@@ -96,7 +96,9 @@ def test_an_aam_records_the_held_out_residual_of_each_appearance_model(aam):
 def test_the_fitter_weighs_the_priors_by_the_held_out_residual(aam):
     fitter = LucasKanadeAAMFitter(aam, n_shape=3, n_appearance=2, sampling=[1, 2])
     for algorithm, residual in zip(fitter.algorithms, aam.appearance_residuals):
-        expected = residual.prior_weight(2, n_sampled=len(algorithm.interface.i_mask))
+        expected = residual.tempered_variance(
+            2, n_sampled=len(algorithm.interface.i_mask)
+        )
         assert algorithm.prior_weight == expected
         # the shape prior is the weight over the shape model's eigenvalues (none on the similarity parameters)
         L = algorithm.interface.shape_model.eigenvalues

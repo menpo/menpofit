@@ -135,7 +135,9 @@ def _prior_weights(
     return [
         None
         if r is None
-        else r.prior_weight(i.appearance_model.n_components, n_sampled=len(i.i_mask))
+        else r.tempered_variance(
+            i.appearance_model.n_components, n_sampled=len(i.i_mask)
+        )
         for r, i in zip(residuals, interfaces)
     ]
 
@@ -204,7 +206,7 @@ class LucasKanadeAAMFitter(AAMFitter):
         (``map_inference=True``), relative to the sum of squared residuals, per
         scale or for all scales. If ``None``, it is estimated from the AAM's
         held-out residual for the number of appearance components that are used
-        (:meth:`HeldOutResidual.prior_weight`). A larger weight keeps the fit
+        (:meth:`HeldOutResidual.tempered_variance`). A larger weight keeps the fit
         closer to the mean shape and appearance, which helps from poor starts.
     """
 

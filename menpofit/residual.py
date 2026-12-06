@@ -10,7 +10,7 @@ class HeldOutResidual:
     r"""
     How an appearance model's residual behaves on images it was not trained on, for every number of components:
     the variance per dimension, and the effective number of independent dimensions. They give the weight of the
-    priors in a MAP fit (see :meth:`prior_weight`).
+    priors in a MAP fit (see :meth:`tempered_variance`).
 
     Both are estimated by k-fold cross-validation of the model's PCA on its training samples: each fold's samples
     are projected onto the PCA of the other folds. With :math:`e` the residual of a held-out sample after projection
@@ -131,17 +131,19 @@ class HeldOutResidual:
         """
         return len(self.variance) - 1
 
-    def prior_weight(self, n_components: int, n_sampled: int | None = None) -> float:
+    def tempered_variance(
+        self, n_components: int, n_sampled: int | None = None
+    ) -> float:
         r"""
-        The weight of the shape and appearance priors in a MAP fit with the first `n_components` components,
-        relative to the sum of squared residuals: :math:`\sigma^2_q\, n / d_q`, with :math:`n` the number of
-        sampled dimensions.
+        The residual variance per dimension of a fit with the first `n_components` components, tempered for the
+        correlation of its residuals: :math:`\sigma^2_q\, n / d_q`, with :math:`n` the number of sampled
+        dimensions.
 
-        The fit's cost, :math:`\|r\|^2 / \sigma^2` plus the priors, treats the :math:`n` residuals as independent.
-        They behave as :math:`d_q` independent ones, so the data term is tempered by :math:`d_q / n` (at most 1),
-        and multiplying the cost by :math:`\sigma^2_q n / d_q` gives the prior this weight. For a sub-sampled fit
-        the effective number of dimensions is taken to be unchanged, which holds if the residual's correlation
-        extends further than the sampling step.
+        A fit's cost, :math:`\|r\|^2 / \sigma^2` plus its priors or other terms, treats the :math:`n` residuals as
+        independent. They behave as :math:`d_q` independent ones, so the data term is tempered by :math:`d_q / n`
+        (at most 1): its variance is :math:`\sigma^2_q n / d_q`. It is the weight of the priors of a MAP AAM fit
+        relative to the sum of squared residuals. For a sub-sampled fit the effective number of dimensions is
+        taken to be unchanged, which holds if the residual's correlation extends further than the sampling step.
 
         Parameters
         ----------
@@ -153,8 +155,8 @@ class HeldOutResidual:
 
         Returns
         -------
-        weight : `float`
-            The prior weight.
+        variance : `float`
+            The tempered residual variance.
         """
         q = min(n_components, self.max_components)
         n = self.n_features if n_sampled is None else n_sampled
