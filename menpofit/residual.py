@@ -1,9 +1,17 @@
 from __future__ import annotations
 
-from typing import Any
+import warnings
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
+
+from menpofit import checks
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from menpofit.aam.algorithm.lk import LucasKanadeBaseInterface
 
 
 class HeldOutResidual:
@@ -161,3 +169,53 @@ class HeldOutResidual:
         q = min(n_components, self.max_components)
         n = self.n_features if n_sampled is None else n_sampled
         return float(self.variance[q] * max(1.0, n / self.effective_dimensions[q]))
+
+
+def tempered_variances(
+    residuals: Sequence[HeldOutResidual | None] | None,
+    interfaces: Sequence[LucasKanadeBaseInterface[Any]],
+    given: float | Sequence[float] | None,
+    param_name: str,
+) -> list[float | None]:
+    r"""
+    The tempered residual variance of each scale's fit: the `given` one (one for all scales, or one per scale), or
+    the held-out residual's for the fit's number of appearance components and its sampling. A scale without a
+    held-out residual (a model trained on fewer than 4 images, or by an older menpofit) gets ``None``, with a
+    warning.
+
+    Parameters
+    ----------
+    residuals : `list` of :map:`HeldOutResidual` or ``None``, or ``None``
+        The model's held-out residuals, per scale.
+    interfaces : `list` of :map:`LucasKanadeBaseInterface`
+        The fit's interfaces, per scale: their appearance models and sampling masks.
+    given : `float` or `list` of `float` or ``None``
+        The variances given by the user, if any.
+    param_name : `str`
+        The name of the user's parameter, for the messages.
+
+    Returns
+    -------
+    variances : `list` of `float` or ``None``
+        The variance per scale.
+    """
+    n_scales = len(interfaces)
+    if given is not None:
+        return list(
+            checks.check_multi_scale_param(n_scales, (int, float), param_name, given)
+        )
+    residuals = residuals or [None] * n_scales
+    if any(r is None for r in residuals):
+        warnings.warn(
+            "The model has no held-out residual (it was trained on fewer than 4 images, or by an older menpofit): "
+            "the fit uses the appearance models' noise variance, which is the training images' residual and too "
+            "small. Retrain the model, or give a {}.".format(param_name)
+        )
+    return [
+        None
+        if r is None
+        else r.tempered_variance(
+            i.appearance_model.n_components, n_sampled=len(i.i_mask)
+        )
+        for r, i in zip(residuals, interfaces)
+    ]

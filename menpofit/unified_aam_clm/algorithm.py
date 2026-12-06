@@ -45,6 +45,12 @@ class UnifiedAlgorithm(object):
         The covariance of the generated Gaussian response.
     eps : `float`, optional
         Value for checking the convergence of the optimization.
+    appearance_variance : `float` or ``None``, optional
+        The variance :math:`\sigma^2` of the AAM term's residual, which weighs it against the CLM term (whose
+        variance is the shape model's noise variance :math:`\rho^2`): the residual variance of an unseen image,
+        tempered for the correlation of its pixels. The fitter takes it from the model's held-out residual
+        (:meth:`HeldOutResidual.tempered_variance`). If ``None``, the appearance model's noise variance, which is
+        the training images' residual variance, so the AAM term is weighted too heavily.
     """
 
     def __init__(
@@ -54,6 +60,7 @@ class UnifiedAlgorithm(object):
         patch_shape: Sequence[Any],
         response_covariance: float,
         eps: float = 10**-5,
+        appearance_variance: float | None = None,
         **kwargs: Any,
     ) -> None:
 
@@ -72,7 +79,14 @@ class UnifiedAlgorithm(object):
 
         # Unified part --------------------------------------------------------
         self.eps = eps
+        self.appearance_variance = appearance_variance
         self._precompute()
+
+    def _aam_inverse_variance(self) -> float:
+        # 1 / sigma2 of the AAM term
+        if self.appearance_variance is None:
+            return self.appearance_model.inverse_noise_variance()
+        return 1.0 / self.appearance_variance
 
     def _precompute(self, **kwargs: Any) -> None:
         # Mask Appearance Model
@@ -165,7 +179,7 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         dw_dp = self.interface.warp_jacobian()
 
         # set inverse sigma2
-        self._inv_sigma2 = self.appearance_model.inverse_noise_variance()
+        self._inv_sigma2 = self._aam_inverse_variance()
 
         # compute AAM jacobian
         j = self.interface.steepest_descent_images(nabla_t, dw_dp)
@@ -229,8 +243,10 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
             appearance spaces.
             see the reference [1] section 3.1.1 for details.
         a : `float`, optional
-            Ratio of the image noise variance and the shape noise variance.
-            See [1] section 5 equations (25) & (26) and footnote 6.
+            The weight in [0, 1] of the AAM term against the CLM term (which
+            get ``a`` and ``1 - a``), on top of their variances. See [1]
+            section 5 equations (25) & (26) and footnote 6. From poor
+            initialisations a larger ``a`` (about 0.75) fits better.
 
         Returns
         -------
@@ -339,7 +355,7 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         self._dw_dp = self.interface.warp_jacobian()
 
         # set inverse sigma2
-        self._inv_sigma2 = self.appearance_model.inverse_noise_variance()
+        self._inv_sigma2 = self._aam_inverse_variance()
 
         # CLM part ------------------------------------------------------------
         self._precompute_clm()
@@ -390,8 +406,10 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
             appearance spaces.
             see the reference [1] section 3.1.1 for details.
         a : `float`, optional
-            Ratio of the image noise variance and the shape noise variance.
-            See [1] section 5 equations (25) & (26) and footnote 6.
+            The weight in [0, 1] of the AAM term against the CLM term (which
+            get ``a`` and ``1 - a``), on top of their variances. See [1]
+            section 5 equations (25) & (26) and footnote 6. From poor
+            initialisations a larger ``a`` (about 0.75) fits better.
 
         Returns
         -------

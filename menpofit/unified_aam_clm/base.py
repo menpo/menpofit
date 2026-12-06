@@ -23,6 +23,7 @@ from menpofit.builder import (
 from menpofit.aam.algorithm.lk import LucasKanadeStandardInterface
 from menpofit.clm import CorrelationFilterExpertEnsemble
 from menpofit.modelinstance import OrthoPDM
+from menpofit.residual import HeldOutResidual
 from menpofit.transform import DifferentiablePiecewiseAffine, OrthoMDTransform
 
 if TYPE_CHECKING:
@@ -209,6 +210,7 @@ class UnifiedAAMCLM(object):
         self.cosine_mask = cosine_mask
         self.shape_models: list[OrthoPDM] = []
         self.appearance_models: list[PCAModel[MaskedImage]] = []
+        self.appearance_residuals: list[HeldOutResidual | None] = []
 
         self._train(images=images, group=group, verbose=verbose)
 
@@ -326,6 +328,15 @@ class UnifiedAAMCLM(object):
                 appearance_model.trim_components_inplace(max_appearance)
             # add appearance model to the list
             self.appearance_models.append(appearance_model)
+            # and how its residual behaves on unseen images, which sets the AAM term's variance (it needs 4 images)
+            self.appearance_residuals.append(
+                HeldOutResidual.init_from_samples(
+                    np.array([w.as_vector() for w in warped_images]),
+                    max_components=appearance_model.n_components,
+                )
+                if len(warped_images) >= 4
+                else None
+            )
 
             expert_ensemble = self.expert_ensemble_cls[j](
                 images=scaled_images,

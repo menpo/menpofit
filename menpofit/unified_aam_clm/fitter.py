@@ -5,6 +5,7 @@ from typing import Any, TYPE_CHECKING
 from menpo.base import name_of_callable
 from menpofit import checks
 from menpofit.fitter import MultiScaleParametricFitter
+from menpofit.residual import tempered_variances
 
 from .algorithm import AlternatingRegularisedLandmarkMeanShift
 from .result import UnifiedAAMCLMResult
@@ -72,6 +73,11 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
         sub-sampling step of the sampling mask. If `ndarray`, then it
         explicitly defines the sampling mask. If ``None``, then no
         sub-sampling is applied.
+    appearance_variance : `float` or `list` of `float` or ``None``, optional
+        The variance of the AAM term's residual, which weighs it against the
+        CLM term, per scale or for all scales. If ``None``, it is estimated
+        from the model's held-out residual for the number of appearance
+        components that are used (:meth:`HeldOutResidual.tempered_variance`).
     """
 
     def __init__(
@@ -81,6 +87,7 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
         n_shape: float | None = None,
         n_appearance: float | None = None,
         sampling: int | NDArray[Any] | Sequence[Any] | None = None,
+        appearance_variance: float | Sequence[float] | None = None,
     ) -> None:
         # Check parameters. The fitter works on its own trimmed copy of the
         # model: the one that was given is not changed
@@ -92,12 +99,19 @@ class UnifiedAAMCLMFitter(MultiScaleParametricFitter):
 
         # Get list of algorithm objects per scale
         interfaces = unified_aam_clm.build_fitter_interfaces(self._sampling)
+        variances = tempered_variances(
+            getattr(unified_aam_clm, "appearance_residuals", None),
+            interfaces,
+            appearance_variance,
+            "appearance_variance",
+        )
         algorithms = [
             algorithm_cls(
                 interface,
                 self._model.expert_ensembles[k],
                 self._model.patch_shape[k],
                 self._model.response_covariance,
+                appearance_variance=variances[k],
             )
             for k, interface in enumerate(interfaces)
         ]

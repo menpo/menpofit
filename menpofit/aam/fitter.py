@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any, TYPE_CHECKING
 
-import warnings
 
 import numpy as np
 from copy import deepcopy
@@ -16,6 +15,8 @@ from menpofit.sdm import SupervisedDescentFitter
 import menpofit.checks as checks
 from menpofit.result import MultiScaleParametricIterativeResult
 
+from menpofit.residual import tempered_variances
+
 from .algorithm.lk import WibergInverseCompositional
 from .algorithm.sd import ProjectOutNewton
 from .result import AAMResult
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
     from menpo.image.base import Image
     from menpo.shape.pointcloud import PointCloud
     from menpo.transform.homogeneous.affine import Affine
-    from menpofit.aam.algorithm.lk import LucasKanade, LucasKanadeBaseInterface
+    from menpofit.aam.algorithm.lk import LucasKanade
     from menpofit.aam.base import AAM
     from menpofit.sdm.algorithm.base import BaseSupervisedDescentAlgorithm
     from numpy.typing import NDArray
@@ -110,36 +111,6 @@ class AAMFitter(MultiScaleParametricFitter):
             image=image,
             gt_shape=gt_shape,
         )
-
-
-def _prior_weights(
-    aam: AAM,
-    interfaces: Sequence[LucasKanadeBaseInterface[Any]],
-    prior_weight: float | Sequence[float] | None,
-) -> list[float | None]:
-    # the MAP priors' weight per scale: the given one, or the AAM's held-out residual's for the appearance model's
-    # number of components and the interface's sampling
-    if prior_weight is not None:
-        return list(
-            checks.check_multi_scale_param(
-                aam.n_scales, (int, float), "prior_weight", prior_weight
-            )
-        )
-    residuals = getattr(aam, "appearance_residuals", None) or [None] * aam.n_scales
-    if any(r is None for r in residuals):
-        warnings.warn(
-            "The AAM has no held-out residual (it was trained on fewer than 4 images, or by an older menpofit): "
-            "MAP inference weighs its priors by the appearance models' noise variance, which makes them too "
-            "weak. Retrain the AAM, or give a prior_weight."
-        )
-    return [
-        None
-        if r is None
-        else r.tempered_variance(
-            i.appearance_model.n_components, n_sampled=len(i.i_mask)
-        )
-        for r, i in zip(residuals, interfaces)
-    ]
 
 
 class LucasKanadeAAMFitter(AAMFitter):
@@ -228,7 +199,12 @@ class LucasKanadeAAMFitter(AAMFitter):
 
         # Get list of algorithm objects per scale
         interfaces = aam.build_fitter_interfaces(self._sampling)
-        weights = _prior_weights(aam, interfaces, prior_weight)
+        weights = tempered_variances(
+            getattr(aam, "appearance_residuals", None),
+            interfaces,
+            prior_weight,
+            "prior_weight",
+        )
         algorithms = [
             lk_algorithm_cls(interface, prior_weight=w)
             for interface, w in zip(interfaces, weights)
