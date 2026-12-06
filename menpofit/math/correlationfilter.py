@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING, cast
+from typing import Any, TYPE_CHECKING
 
 import numpy as np
 from numpy.fft import fft2, ifft2
-from scipy.sparse import dia_matrix, eye as speye
-from scipy.sparse.linalg import spsolve
 
 from menpofit.math.fft_utils import pad
 
@@ -214,7 +212,7 @@ def mccf(
     l: float = 0.01,
     boundary: PadMode = "constant",
     crop_filter: bool = True,
-) -> tuple[NDArray[Any], NDArray[Any], dia_matrix]:
+) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
     r"""
     Multi-Channel Correlation Filter (MCCF).
 
@@ -238,12 +236,13 @@ def mccf(
     f : ``(1, response_h, response_w)`` `ndarray`
         Multi-Channel Correlation Filter (MCCF) filter associated to the
         training images.
-    sXY : ``(N,)`` `ndarray`
-        The auto-correlation array, where
-        ``N = (image_h+response_h-1) * (image_w+response_w-1) * n_channels``.
-    sXX : ``(N, N)`` `ndarray`
-        The cross-correlation array, where
-        ``N = (image_h+response_h-1) * (image_w+response_w-1) * n_channels``.
+    sXY : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The cross spectral energy ``sum_n conj(X_n) Y`` at every frequency,
+        where ``ext_h = image_h + response_h - 1`` and
+        ``ext_w = image_w + response_w - 1``.
+    sXX : ``(n_channels, n_channels, ext_h, ext_w)`` `ndarray`
+        The auto spectral energy ``sum_n conj(X_n) X_n^T`` at every
+        frequency: one ``n_channels x n_channels`` matrix per frequency.
 
     References
     ----------
@@ -262,8 +261,6 @@ def mccf(
     ext_h = hx + hy - 1
     ext_w = wx + wy - 1
     ext_shape = (ext_h, ext_w)
-    # extended dimensionality
-    ext_d = ext_h * ext_w
 
     # extend desired response
     ext_y = pad(y, ext_shape)
@@ -273,33 +270,24 @@ def mccf(
     # extend images
     ext_X = pad(X, ext_shape, boundary=boundary)
 
-    # auto and cross spectral energy matrices
-    sXX: dia_matrix | int = 0
-    sXY: NDArray[Any] | int = 0
+    # auto and cross spectral energies: at every frequency, sXX is the
+    # k x k matrix sum_n conj(x_n) x_n^T and sXY the k vector sum_n conj(x_n) y
+    sXX = np.zeros((k, k, ext_h, ext_w), dtype=complex)
+    sXY = np.zeros((k, ext_h, ext_w), dtype=complex)
     # for each training image and desired response
     for ext_x in ext_X:
         # fft of extended image
         fft_ext_x = fft2(ext_x)
+        conj_fft_ext_x = fft_ext_x.conj()
 
-        # store extended image fft as sparse diagonal matrix
-        diag_fft_x = dia_matrix(
-            (fft_ext_x.reshape((k, -1)), -np.arange(0, k) * ext_d),
-            shape=(ext_d * k, ext_d),
-        ).T
-        # vectorize extended desired response fft
-        diag_fft_y = fft_ext_y.ravel()
+        # update auto and cross spectral energies
+        sXX += conj_fft_ext_x[:, None] * fft_ext_x[None]
+        sXY += conj_fft_ext_x * fft_ext_y
 
-        # update auto and cross spectral energy matrices
-        sXX = sXX + diag_fft_x.conj().T.dot(diag_fft_x)
-        # a sparse matrix times a vector is an array (older scipy stubs say it may be sparse)
-        sXY = sXY + np.asarray(diag_fft_x.conj().T.dot(diag_fft_y))
-
-    # solve ext_d independent k x k linear systems (with regularization)
-    # to obtain desired extended multi-channel correlation filter
-    assert not isinstance(sXX, int) and not isinstance(sXY, int)  # X is not empty
-    fft_ext_f = spsolve(sXX + l * speye(sXX.shape[-1]), sXY)
-    # reshape extended filter to extended image shape
-    fft_ext_f = fft_ext_f.reshape((k, ext_h, ext_w))
+    # solve ext_h * ext_w independent k x k linear systems (with
+    # regularization) to obtain desired extended multi-channel correlation
+    # filter
+    fft_ext_f = _solve_per_frequency(sXX, sXY, l)
 
     # spatial filter, cropped to the desired response shape if required
     filt = _spatial_filter(fft_ext_f, y_shape if crop_filter else ext_shape)
@@ -309,25 +297,25 @@ def mccf(
 
 def imccf(
     A: NDArray[Any],
-    B: dia_matrix,
+    B: NDArray[Any],
     X: NDArray[Any],
     y: NDArray[Any],
     l: float = 0.01,
     boundary: PadMode = "constant",
     crop_filter: bool = True,
     f: float = 1.0,
-) -> tuple[NDArray[Any], NDArray[Any], dia_matrix]:
+) -> tuple[NDArray[Any], NDArray[Any], NDArray[Any]]:
     r"""
     Incremental Multi-Channel Correlation Filter (MCCF)
 
     Parameters
     ----------
-    A : ``(N,)`` `ndarray`
-        The current auto-correlation array, where
-        ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``.
-    B : ``(N, N)`` `ndarray`
-        The current cross-correlation array, where
-        ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``.
+    A : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The current cross spectral energy ``sXY``, as returned by :map:`mccf`
+        or :map:`imccf`.
+    B : ``(n_channels, n_channels, ext_h, ext_w)`` `ndarray`
+        The current auto spectral energy ``sXX``, as returned by :map:`mccf`
+        or :map:`imccf`.
     X : ``(n_images, n_channels, image_h, image_w)`` `ndarray`
         The training images (patches).
     y : ``(1, response_h, response_w)`` `ndarray`
@@ -352,12 +340,13 @@ def imccf(
     f : ``(1, response_h, response_w)`` `ndarray`
         Multi-Channel Correlation Filter (MCCF) filter associated to the
         training images.
-    sXY : ``(N,)`` `ndarray`
-        The auto-correlation array, where
-        ``N = (image_h+response_h-1) * (image_w+response_w-1) * n_channels``.
-    sXX : ``(N, N)`` `ndarray`
-        The cross-correlation array, where
-        ``N = (image_h+response_h-1) * (image_w+response_w-1) * n_channels``.
+    sXY : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The cross spectral energy ``sum_n conj(X_n) Y`` at every frequency,
+        where ``ext_h = image_h + response_h - 1`` and
+        ``ext_w = image_w + response_w - 1``.
+    sXX : ``(n_channels, n_channels, ext_h, ext_w)`` `ndarray`
+        The auto spectral energy ``sum_n conj(X_n) X_n^T`` at every
+        frequency: one ``n_channels x n_channels`` matrix per frequency.
 
     References
     ----------
@@ -380,8 +369,6 @@ def imccf(
     ext_h = hz + hy - 1
     ext_w = wz + wy - 1
     ext_shape = (ext_h, ext_w)
-    # extended dimensionality
-    ext_d = ext_h * ext_w
 
     # extend desired response
     ext_y = pad(y, ext_shape)
@@ -391,39 +378,28 @@ def imccf(
     # extend images
     ext_X = pad(X, ext_shape, boundary=boundary)
 
-    # auto and cross spectral energy matrices
-    sXX: dia_matrix | int = 0
-    sXY: NDArray[Any] | int = 0
+    # auto and cross spectral energies: at every frequency, sXX is the
+    # k x k matrix sum_n conj(x_n) x_n^T and sXY the k vector sum_n conj(x_n) y
+    sXX = np.zeros((k, k, ext_h, ext_w), dtype=complex)
+    sXY = np.zeros((k, ext_h, ext_w), dtype=complex)
     # for each training image and desired response
     for ext_x in ext_X:
         # fft of extended image
         fft_ext_x = fft2(ext_x)
+        conj_fft_ext_x = fft_ext_x.conj()
 
-        # store extended image fft as sparse diagonal matrix
-        diag_fft_x = dia_matrix(
-            (fft_ext_x.reshape((k, -1)), -np.arange(0, k) * ext_d),
-            shape=(ext_d * k, ext_d),
-        ).T
-        # vectorize extended desired response fft
-        diag_fft_y = fft_ext_y.ravel()
+        # update auto and cross spectral energies
+        sXX += conj_fft_ext_x[:, None] * fft_ext_x[None]
+        sXY += conj_fft_ext_x * fft_ext_y
 
-        # update auto and cross spectral energy matrices
-        sXX = sXX + diag_fft_x.conj().T.dot(diag_fft_x)
-        # a sparse matrix times a vector is an array (older scipy stubs say it may be sparse)
-        sXY = sXY + np.asarray(diag_fft_x.conj().T.dot(diag_fft_y))
-
-    assert not isinstance(sXX, int) and not isinstance(sXY, int)  # X is not empty
     # the energies are sums over the training images: add the old ones,
     # discounted by the forgetting factor, to the new images' energies
     sXY = sXY + f * A
-    # (a sum of sparse matrices is typed as the sparse base class; it is the
-    # same kind of matrix as the one mccf returns)
-    sXX = cast("dia_matrix", sXX + f * B)
-    # solve ext_d independent k x k linear systems (with regularization)
-    # to obtain desired extended multi-channel correlation filter
-    fft_ext_f = spsolve(sXX + l * speye(sXX.shape[-1]), sXY)
-    # reshape extended filter to extended image shape
-    fft_ext_f = fft_ext_f.reshape((k, ext_h, ext_w))
+    sXX = sXX + f * B
+    # solve ext_h * ext_w independent k x k linear systems (with
+    # regularization) to obtain desired extended multi-channel correlation
+    # filter
+    fft_ext_f = _solve_per_frequency(sXX, sXY, l)
 
     # spatial filter, cropped to the desired response shape if required
     filt = _spatial_filter(fft_ext_f, y_shape if crop_filter else ext_shape)
@@ -457,3 +433,32 @@ def _spatial_filter(fft_ext_f: NDArray[Any], shape: tuple[int, int]) -> NDArray[
     centre = ((shape[0] - 1) // 2, (shape[1] - 1) // 2)
     filt = np.roll(filt, centre, axis=(-2, -1))
     return filt[..., : shape[0], : shape[1]]
+
+
+def _solve_per_frequency(
+    sXX: NDArray[Any], sXY: NDArray[Any], l: float
+) -> NDArray[Any]:
+    r"""
+    Solves ``(sXX[:, :, u, v] + l * I) f[:, u, v] = sXY[:, u, v]`` for every
+    frequency ``(u, v)``: the block diagonal system of the multi-channel
+    correlation filter, as a batch of independent ``k x k`` systems.
+
+    Parameters
+    ----------
+    sXX : ``(n_channels, n_channels, ext_h, ext_w)`` `ndarray`
+        The auto spectral energy.
+    sXY : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The cross spectral energy.
+    l : `float`
+        Regularization parameter.
+
+    Returns
+    -------
+    fft_ext_f : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The extended filter in the frequency domain.
+    """
+    k = sXY.shape[0]
+    # frequencies first, channels last: (ext_h, ext_w, k, k) and (ext_h, ext_w, k, 1)
+    A = np.moveaxis(sXX, (0, 1), (-2, -1)) + l * np.eye(k)
+    b = np.moveaxis(sXY, 0, -1)[..., None]
+    return np.moveaxis(np.linalg.solve(A, b)[..., 0], -1, 0)
