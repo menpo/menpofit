@@ -171,16 +171,12 @@ class DifferentiableThinPlateSplines(ThinPlateSplines, DL, DX):
             in this case axis zero may have length ``1`` to allow for
             broadcasting.
         """
-        dk_dx = np.zeros(
-            (
-                points.shape[0] + 3,  # i
-                self.source.n_points,  # k
-                self.source.n_dims,
-            )
-        )  # l
-        dk_dx[:-3, :] = self.kernel.d_dl(points)
-
-        affine_derivative = np.array([[0, 0], [1, 0], [0, 1]])
-        dk_dx[-3:, :] = affine_derivative[:, None]
-
-        return np.einsum("ij, ikl -> klj", self.coefficients, dk_dx)
+        # the warp is f(x) = sum_c w_c k_c(x) + a_0 + a_x x + a_y y (the rows of the coefficients: the kernel
+        # weights w_c, then a_0, a_x, a_y), so d f_j / d x_k = sum_c w_cj d k_c / d x_k + a_kj. The kernel's d_dl
+        # is the derivative of each k_c at the points, (n_points, n_centres, n_dims)
+        kernel_weights = self.coefficients[:-3]
+        linear = self.coefficients[-2:]
+        return (
+            np.einsum("cj, pck -> pjk", kernel_weights, self.kernel.d_dl(points))
+            + linear.T[None]
+        )
