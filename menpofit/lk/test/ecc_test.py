@@ -55,7 +55,10 @@ def test_ecc_step_maximises_the_linearised_correlation(inverse):
     G = 0.05 * rng.randn(n_pixels, n_params)
     ecc = ECC()
     H = ecc.hessian(G)
-    sdu = ecc.steepest_descent_update(G, image, template, inverse=inverse)
+    update = (
+        ecc.inverse_steepest_descent_update if inverse else ecc.steepest_descent_update
+    )
+    sdu = update(G, image, template)
     w = ecc._normalise_images(image).as_vector()
     t = ecc._normalise_images(template).as_vector()
     linearised, other = (t, w) if inverse else (w, t)
