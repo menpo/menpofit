@@ -715,6 +715,9 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
     ) -> None:
         self.patch_shape = patch_shape
         self.patch_normalisation = patch_normalisation
+        # the steepest descent images this interface made last, their gradient and their warp Jacobian (see
+        # _structure_of)
+        self._last_sdi: tuple[NDArray[Any], NDArray[Any], NDArray[Any]] | None = None
 
         super(LucasKanadePatchBaseInterface, self).__init__(
             transform, template, sampling=sampling
@@ -826,7 +829,7 @@ class LucasKanadePatchBaseInterface(LucasKanadeBaseInterface["OrthoPDM"]):
     ) -> tuple[NDArray[Any], NDArray[Any]] | None:
         # the gradient (dims x parts x pixels of a part) and warp Jacobian (dims x parts x params) of steepest
         # descent images this interface made last, if J is those
-        last = getattr(self, "_last_sdi", None)
+        last = self._last_sdi
         if last is None or last[0] is not J:
             return None
         return last[1], last[2]
