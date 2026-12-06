@@ -1169,13 +1169,24 @@ class LucasKanade(object):
 
     eps : `float`, optional
         Value for checking the convergence of the optimization.
+    prior_weight : `float` or ``None``, optional
+        The weight :math:`s^2` of the shape and appearance priors of MAP inference, relative to the sum of squared
+        residuals: the cost is :math:`\|r\|^2 + s^2 p^T \Lambda_s^{-1} p + s^2 c^T \Lambda_a^{-1} c`. It is the
+        residual variance of an unseen image, tempered for the correlation of its pixels; the AAM fitters take it
+        from the AAM's held-out residual (:meth:`HeldOutResidual.prior_weight`). If ``None``, the appearance
+        model's noise variance, which is the training images' residual variance, so the priors are weaker than
+        they should be.
     """
 
     def __init__(
-        self, aam_interface: LucasKanadeBaseInterface, eps: float = 10**-5
+        self,
+        aam_interface: LucasKanadeBaseInterface,
+        eps: float = 10**-5,
+        prior_weight: float | None = None,
     ) -> None:
         self.eps = eps
         self.interface = aam_interface
+        self.prior_weight = prior_weight
         self._precompute()
 
     @property
@@ -1234,10 +1245,13 @@ class LucasKanade(object):
         # compute warp jacobian
         self.dW_dp = self.interface.warp_jacobian()
 
+        # the priors' weight, relative to the sum of squared residuals
+        s2 = (
+            self.appearance_model.noise_variance()
+            if self.prior_weight is None
+            else self.prior_weight
+        )
         # compute shape model prior
-        # TODO: Is this correct? It's like modelling no noise at all
-        sm_noise_variance = self.interface.shape_model.noise_variance() or 1
-        s2 = self.appearance_model.noise_variance() / sm_noise_variance
         L = self.interface.shape_model.eigenvalues
         # no prior on the global (similarity) parameters, which place the shape in the image (as the CLMs have)
         self.s2_inv_L = np.hstack((np.zeros(self.n - len(L)), s2 / L))

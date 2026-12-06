@@ -20,6 +20,7 @@ from menpofit.aam.algorithm.lk import (
     LucasKanadeLinearInterface,
 )
 from menpofit.modelinstance import OrthoPDM
+from menpofit.residual import HeldOutResidual
 from menpofit.transform import (
     DifferentiableThinPlateSplines,
     DifferentiablePiecewiseAffine,
@@ -201,6 +202,7 @@ class AAM(object):
         )
         self.shape_models: list[OrthoPDM] = []
         self.appearance_models: list[PCAModel] = []
+        self.appearance_residuals: list[HeldOutResidual | None] = []
         # Train AAM
         self._train(
             images, increment=False, group=group, verbose=verbose, batch_size=batch_size
@@ -368,6 +370,16 @@ class AAM(object):
                     appearance_model.trim_components_inplace(max_components)
                 # add appearance model to the list
                 self.appearance_models.append(appearance_model)
+                # and how its residual behaves on unseen images, which sets the weight of the priors of MAP fits
+                # (it needs 4 images)
+                self.appearance_residuals.append(
+                    HeldOutResidual.init_from_samples(
+                        np.array([w.as_vector() for w in warped_images]),
+                        max_components=appearance_model.n_components,
+                    )
+                    if len(warped_images) >= 4
+                    else None
+                )
             else:
                 # increment appearance model
                 self.appearance_models[j].increment_inplace(
@@ -392,6 +404,9 @@ class AAM(object):
     ) -> None:
         r"""
         Method to increment the trained AAM with a new set of training images.
+
+        The held-out residuals of the appearance models (`appearance_residuals`, which set the weight of the priors
+        of MAP fits) are not changed: they stay those of the images the AAM was first trained on (its first batch).
 
         Parameters
         ----------

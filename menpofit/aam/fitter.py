@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, TYPE_CHECKING
 
+import warnings
+
 import numpy as np
 from copy import deepcopy
 
@@ -23,7 +25,7 @@ if TYPE_CHECKING:
     from menpo.image.base import Image
     from menpo.shape.pointcloud import PointCloud
     from menpo.transform.homogeneous.affine import Affine
-    from menpofit.aam.algorithm.lk import LucasKanade
+    from menpofit.aam.algorithm.lk import LucasKanade, LucasKanadeBaseInterface
     from menpofit.aam.base import AAM
     from menpofit.sdm.algorithm.base import BaseSupervisedDescentAlgorithm
     from numpy.typing import NDArray
@@ -110,6 +112,34 @@ class AAMFitter(MultiScaleParametricFitter):
         )
 
 
+def _prior_weights(
+    aam: AAM,
+    interfaces: Sequence[LucasKanadeBaseInterface[Any]],
+    prior_weight: float | Sequence[float] | None,
+) -> list[float | None]:
+    # the MAP priors' weight per scale: the given one, or the AAM's held-out residual's for the appearance model's
+    # number of components and the interface's sampling
+    if prior_weight is not None:
+        return list(
+            checks.check_multi_scale_param(
+                aam.n_scales, (int, float), "prior_weight", prior_weight
+            )
+        )
+    residuals = getattr(aam, "appearance_residuals", None) or [None] * aam.n_scales
+    if any(r is None for r in residuals):
+        warnings.warn(
+            "The AAM has no held-out residual (it was trained on fewer than 4 images, or by an older menpofit): "
+            "MAP inference weighs its priors by the appearance models' noise variance, which makes them too "
+            "weak. Retrain the AAM, or give a prior_weight."
+        )
+    return [
+        None
+        if r is None
+        else r.prior_weight(i.appearance_model.n_components, n_sampled=len(i.i_mask))
+        for r, i in zip(residuals, interfaces)
+    ]
+
+
 class LucasKanadeAAMFitter(AAMFitter):
     r"""
     Class for defining an AAM fitter using the Lucas-Kanade optimisation.
@@ -169,6 +199,13 @@ class LucasKanadeAAMFitter(AAMFitter):
         sub-sampling step of the sampling mask. If `ndarray`, then it
         explicitly defines the sampling mask. If ``None``, then no
         sub-sampling is applied.
+    prior_weight : `float` or `list` of `float` or ``None``, optional
+        The weight of the shape and appearance priors of MAP inference
+        (``map_inference=True``), relative to the sum of squared residuals, per
+        scale or for all scales. If ``None``, it is estimated from the AAM's
+        held-out residual for the number of appearance components that are used
+        (:meth:`HeldOutResidual.prior_weight`). A larger weight keeps the fit
+        closer to the mean shape and appearance, which helps from poor starts.
     """
 
     def __init__(
@@ -178,6 +215,7 @@ class LucasKanadeAAMFitter(AAMFitter):
         n_shape: Sequence[Any] | float | None = None,
         n_appearance: Sequence[Any] | float | None = None,
         sampling: int | NDArray[Any] | Sequence[Any] | None = None,
+        prior_weight: float | Sequence[float] | None = None,
     ) -> None:
         # Check parameters. The fitter works on its own trimmed copy of the AAM:
         # the one that was given is not changed
@@ -188,7 +226,11 @@ class LucasKanadeAAMFitter(AAMFitter):
 
         # Get list of algorithm objects per scale
         interfaces = aam.build_fitter_interfaces(self._sampling)
-        algorithms = [lk_algorithm_cls(interface) for interface in interfaces]
+        weights = _prior_weights(aam, interfaces, prior_weight)
+        algorithms = [
+            lk_algorithm_cls(interface, prior_weight=w)
+            for interface, w in zip(interfaces, weights)
+        ]
 
         # Call superclass
         super(LucasKanadeAAMFitter, self).__init__(aam=aam, algorithms=algorithms)
