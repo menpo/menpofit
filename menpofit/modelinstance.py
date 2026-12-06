@@ -643,8 +643,9 @@ class OrthoPDM(GlobalPDM):
         will be trained from those training shapes. Otherwise, a trained
         `menpo.model.PCAModel` instance can be provided.
     max_n_components : `int` or ``None``, optional
-        The maximum number of components that the model will keep. If ``None``,
-        then all the components will be kept.
+        The maximum number of components that the model will keep, of the shape
+        model with the similarity projected out: the leading components of the
+        orthonormalised model. If ``None``, then all the components will be kept.
     """
 
     def __init__(
@@ -654,12 +655,19 @@ class OrthoPDM(GlobalPDM):
     ) -> None:
         from menpofit.transform import DifferentiableAlignmentSimilarity
 
-        super(OrthoPDM, self).__init__(
-            data, DifferentiableAlignmentSimilarity, max_n_components=max_n_components
-        )
+        # every component, orthonormalised against the similarity, then the leading ones: what is left of the
+        # shape model once the similarity is projected out is re-diagonalised, so its leading components are not
+        # those of the components that led before
+        super(OrthoPDM, self).__init__(data, DifferentiableAlignmentSimilarity)
         self._construct_similarity_model()
+        if max_n_components is not None:
+            self._trim_components_inplace(max_n_components)
         # Set target from state (after orthonormalizing)
         self._sync_target_from_state()
+
+    def _trim_components_inplace(self, n_components: int | float) -> None:
+        self.model.trim_components_inplace(n_components)
+        self._weights = np.zeros(self.model.n_components)
 
     def _from_model(self, model: PCAModel[PointCloud]) -> PDM:
         return type(self)(model)
@@ -744,10 +752,10 @@ class OrthoPDM(GlobalPDM):
             forgetting_factor=forgetting_factor,
             verbose=verbose,
         )
-        if max_n_components is not None:
-            self.model.trim_components_inplace(max_n_components)
-        # Re-orthonormalize
+        # Re-orthonormalize, then keep the leading components
         self._construct_similarity_model()
+        if max_n_components is not None:
+            self._trim_components_inplace(max_n_components)
         # Reset the target given the new models
         self.set_target(old_target)
 

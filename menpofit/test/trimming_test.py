@@ -192,7 +192,16 @@ def test_an_ortho_pdm_made_from_a_trimmed_model_leaves_the_model_it_came_from_al
 @pytest.fixture(scope="module")
 def training():
     image = mio.import_builtin_asset("takeo.ppm").as_greyscale()
-    return [image.rotate_ccw_about_centre(a).rescale(0.5) for a in (-6, -3, 0, 3, 6, 9)]
+    images = [
+        image.rotate_ccw_about_centre(a).rescale(0.5) for a in (-6, -3, 0, 3, 6, 9)
+    ]
+    # rotations alone give one shape up to a similarity, so the shape model has no variance once the similarity
+    # is projected out (menpo 0.13.0rc4 drops those components): give the shapes some
+    rs = np.random.RandomState(0)
+    for i in images:
+        points = i.landmarks["PTS"].points
+        i.landmarks["PTS"] = PointCloud(points + 0.5 * rs.randn(*points.shape))
+    return images
 
 
 COMMON: dict[str, Any] = dict(group="PTS", scales=(1.0,), diagonal=50, verbose=False)
