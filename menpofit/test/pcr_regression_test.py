@@ -5,7 +5,7 @@ regression, which keeps every reduced-rank direction, equals it."""
 import numpy as np
 import pytest
 
-from menpofit.math import OptimalLinearRegression, PCRRegression
+from menpofit.math import PCRRegression
 from menpofit.math.regression import _n_components
 
 
@@ -83,25 +83,3 @@ def test_principal_component_regression_without_truncation_is_least_squares():
     expected = np.linalg.lstsq(np.hstack((X, np.ones((500, 1)))), Y, rcond=None)[0]
     np.testing.assert_allclose(regression.R, expected, atol=1e-10)
     np.testing.assert_allclose(regression.predict(X[7]), regression.predict(X)[7])
-
-
-@pytest.mark.parametrize("variance", [None, 0.5, 0.9])
-def test_optimal_linear_regression_at_full_rank_equals_pcr(variance):
-    # all the non-zero eigenvectors of Z^T Y Y^T Z are kept: they span the columns of
-    # Z^T Y, so the least squares on Z V and on Z (PCR) predict the same
-    X, Y = regression_data()
-    optimal = OptimalLinearRegression(variance=variance)
-    optimal.train(X, Y)
-    pcr = PCRRegression(variance=variance)
-    pcr.train(X, Y)
-    np.testing.assert_allclose(optimal.R, pcr.R, atol=1e-9)
-    np.testing.assert_allclose(optimal.predict(X[:3]), pcr.predict(X[:3]), atol=1e-9)
-
-
-def test_optimal_linear_regression_keeps_at_least_one_component():
-    X, Y = known_spectrum(np.array([4.0, 3.0, 2.0, 1.0]))
-    optimal = OptimalLinearRegression(variance=0.1, bias=False)
-    optimal.train(X, Y)
-    U, s, Vt = np.linalg.svd(X, full_matrices=False)
-    X_1 = s[0] * np.outer(U[:, 0], Vt[0])
-    np.testing.assert_allclose(optimal.R, np.linalg.pinv(X_1).dot(Y), atol=1e-12)

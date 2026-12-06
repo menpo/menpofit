@@ -34,7 +34,6 @@ coordinates and image-based features.
     NonParametricNewton
     NonParametricGaussNewton
     NonParametricPCRRegression
-    NonParametricOptimalRegression
     NonParametricOPPRegression
 
 Parametric Shape Algorithms
@@ -48,7 +47,6 @@ parameters of a statistical shape model and image-based features.
     ParametricShapeNewton
     ParametricShapeGaussNewton
     ParametricShapePCRRegression
-    ParametricShapeOptimalRegression
     ParametricShapeOPPRegression
 
 Parametric Appearance Algorithms

@@ -2,13 +2,11 @@ from .nonparametric import (
     NonParametricNewton,
     NonParametricGaussNewton,
     NonParametricPCRRegression,
-    NonParametricOptimalRegression,
     NonParametricOPPRegression,
 )
 from .parametricshape import (
     ParametricShapeNewton,
     ParametricShapeGaussNewton,
-    ParametricShapeOptimalRegression,
     ParametricShapePCRRegression,
     ParametricShapeOPPRegression,
 )

@@ -12,7 +12,6 @@ from menpofit.math import (
     IIRLRegression,
     IRLRegression,
     PCRRegression,
-    OptimalLinearRegression,
     OPPRegression,
 )
 
@@ -271,49 +270,6 @@ class NonParametricPCRRegression(NonParametricSDAlgorithm):
         super(NonParametricPCRRegression, self).__init__()
 
         self._regressor_cls = partial(PCRRegression, variance=variance, bias=bias)
-        self.patch_shape = patch_shape
-        self.patch_features = patch_features
-        self.n_iterations = n_iterations
-        self._compute_error = compute_error
-
-
-class NonParametricOptimalRegression(NonParametricSDAlgorithm):
-    r"""
-    Class for training a non-parametric cascaded-regression algorithm using
-    Multivariate Linear Regression with optimal reconstructions
-    (:map:`OptimalLinearRegression`).
-
-    Parameters
-    ----------
-    patch_features : `callable`, optional
-        The features to be extracted from the patches of an image.
-    patch_shape : `(int, int)`, optional
-        The shape of the extracted patches.
-    n_iterations : `int`, optional
-        The number of iterations (cascades).
-    compute_error : `callable`, optional
-        The function to be used for computing the fitting error when training
-        each cascade.
-    variance : `float` or ``None``, optional
-        The SVD variance.
-    bias : `bool`, optional
-        Flag that controls whether to use a bias term.
-    """
-
-    def __init__(
-        self,
-        patch_features: Callable[[NDArray[Any]], NDArray[Any]] = no_op,
-        patch_shape: tuple[int, ...] = (17, 17),
-        n_iterations: int = 3,
-        compute_error: Callable[..., float] = euclidean_bb_normalised_error,
-        variance: float | None = None,
-        bias: bool = True,
-    ) -> None:
-        super(NonParametricOptimalRegression, self).__init__()
-
-        self._regressor_cls = partial(
-            OptimalLinearRegression, variance=variance, bias=bias
-        )
         self.patch_shape = patch_shape
         self.patch_features = patch_features
         self.n_iterations = n_iterations

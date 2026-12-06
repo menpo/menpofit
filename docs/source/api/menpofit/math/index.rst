@@ -12,7 +12,6 @@ Regression
     IRLRegression
     IIRLRegression
     PCRRegression
-    OptimalLinearRegression
     OPPRegression
 
 Correlation Filters
