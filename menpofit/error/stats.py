@@ -68,22 +68,28 @@ def area_under_curve_and_failure_rate(
     errors : `list` of `float`
         The `list` of errors per image.
     step_error : `float`
-        The sampling step of the error bins of the CED.
+        The sampling step of the error bins of the CED. The bins are evenly
+        spaced from `min_error` to exactly `max_error`, as close to this step
+        as that allows.
     max_error : `float`
-        The maximum error value of the CED.
+        The maximum error value of the CED: errors above it are failures.
     min_error : `float`
         The minimum error value of the CED.
 
     Returns
     -------
     auc : `float`
-        The Area Under the Curve value.
+        The Area Under the Curve value, normalised by the length of the
+        interval, ``max_error - min_error``, so that 1 means every error is
+        at most `min_error`.
     fr : `float`
-        The Failure Rate value.
+        The Failure Rate value: the fraction of errors above `max_error`.
     """
-    x_axis = list(np.arange(min_error, max_error + step_error, step_error))
-    ced = np.array(compute_cumulative_error(errors, x_axis))
-    return simpson(ced, x=x_axis) / max_error, 1.0 - ced[-1]
+    # np.arange(min, max + step, step) went past max_error when it is not a whole number of steps
+    n_bins = int(round((max_error - min_error) / step_error)) + 1
+    x_axis = np.linspace(min_error, max_error, n_bins)
+    ced = np.array(compute_cumulative_error(errors, list(x_axis)))
+    return float(simpson(ced, x=x_axis) / (max_error - min_error)), float(1.0 - ced[-1])
 
 
 _Stats = tuple[float, float, float, float, float, float, float]
