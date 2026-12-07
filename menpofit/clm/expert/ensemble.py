@@ -109,8 +109,10 @@ class ConvolutionBasedExpertEnsemble(ExpertEnsemble):
     cosine_mask: bool
     response: NDArray[Any]
     fft_padded_filters: NDArray[Any]
-    auto_correlations: NDArray[Any]
-    cross_correlations: NDArray[Any]
+    #: each expert's cross spectral energy of its patches with the desired response (``sXY`` of :map:`mccf`)
+    cross_spectral_energies: NDArray[Any]
+    #: each expert's auto spectral energy of its patches (``sXX`` of :map:`mccf`)
+    auto_spectral_energies: NDArray[Any]
     n_images: int
 
     def _train(
@@ -405,8 +407,8 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
 
         # Train ensemble of correlation filter experts
         fft_padded_filters: list[NDArray[Any]] = []
-        auto_correlations: list[NDArray[Any]] = []
-        cross_correlations: list[NDArray[Any]] = []
+        cross_spectral_energies: list[NDArray[Any]] = []
+        auto_spectral_energies: list[NDArray[Any]] = []
         for i in wrap(range(n_experts)):
             patches: list[NDArray[Any]] = []
             for image, shape in zip(images, shapes):
@@ -421,11 +423,11 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
                 # Increment correlation filter
                 (
                     correlation_filter,
-                    auto_correlation,
-                    cross_correlation,
+                    cross_spectral_energy,
+                    auto_spectral_energy,
                 ) = self._icf.increment(
-                    self.auto_correlations[i],
-                    self.cross_correlations[i],
+                    self.cross_spectral_energies[i],
+                    self.auto_spectral_energies[i],
                     patches,
                     self.response,
                 )
@@ -433,8 +435,8 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
                 # Train correlation filter
                 (
                     correlation_filter,
-                    auto_correlation,
-                    cross_correlation,
+                    cross_spectral_energy,
+                    auto_spectral_energy,
                 ) = self._icf.train(patches, self.response)
 
             # Pad filter with zeros
@@ -443,13 +445,22 @@ class CorrelationFilterExpertEnsemble(ConvolutionBasedExpertEnsemble):
             fft_padded_filter = fft2(padded_filter)
             # Add fft padded filter to list
             fft_padded_filters.append(fft_padded_filter)
-            auto_correlations.append(auto_correlation)
-            cross_correlations.append(cross_correlation)
+            cross_spectral_energies.append(cross_spectral_energy)
+            auto_spectral_energies.append(auto_spectral_energy)
 
         # Turn list into ndarray
         self.fft_padded_filters = np.asarray(fft_padded_filters)
-        self.auto_correlations = np.asarray(auto_correlations)
-        self.cross_correlations = np.asarray(cross_correlations)
+        self.cross_spectral_energies = np.asarray(cross_spectral_energies)
+        self.auto_spectral_energies = np.asarray(auto_spectral_energies)
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # an ensemble pickled before the spectral energies were named for what they are kept the cross spectral
+        # energy (sXY) as `auto_correlations` and the auto spectral energy (sXX) as `cross_correlations`
+        if "auto_correlations" in state:
+            state["cross_spectral_energies"] = state.pop("auto_correlations")
+        if "cross_correlations" in state:
+            state["auto_spectral_energies"] = state.pop("cross_correlations")
+        self.__dict__.update(state)
 
     def __str__(self) -> str:
         cls_str = r"""Ensemble of Correlation Filter Experts
