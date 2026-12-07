@@ -4,6 +4,7 @@ from typing import Any, TYPE_CHECKING
 
 from scipy.linalg import lu_factor, lu_solve, norm
 import numpy as np
+from menpo.feature import gradient
 
 from .linearisation import LinearisedImage, LinearisedTemplate, LinearisedWarpedImage
 from .result import LucasKanadeAlgorithmResult
@@ -140,11 +141,15 @@ class ForwardAdditive(LucasKanade):
 
         costs: list[float] | None = [] if return_costs else None
 
+        # the input image's gradient, which every iteration warps onto the
+        # template
+        image_gradient = gradient(image)
+
         # initialize iteration counter and epsilon
         k = 0
         eps = np.inf
 
-        # Forward Compositional Algorithm
+        # Forward Additive Algorithm
         while k < max_iters and eps > self.eps:
             # warp image
             IWxp = image.warp_to_mask(
@@ -158,7 +163,9 @@ class ForwardAdditive(LucasKanade):
             )
 
             # the warped image, linearised in the frame of the input image
-            linearisation = LinearisedImage(image, self.template, self.transform)
+            linearisation = LinearisedImage(
+                IWxp, image_gradient, self.template, self.transform
+            )
 
             # compute steepest descent images
             filtered_J, J = self.residual.steepest_descent_images(linearisation, dW_dp)

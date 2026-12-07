@@ -56,13 +56,13 @@ def test_the_forward_compositional_algorithm_linearises_the_warped_image():
 
 
 def test_the_forward_additive_algorithm_linearises_the_image_in_its_frame():
-    image, template, transform = scene()
-    linearisation = LinearisedImage(image, template, transform)
-    warped = image.warp_to_mask(template.mask, transform, warp_landmarks=False)
-    assert_allclose(linearisation.warped().pixels, warped.pixels)
-    # its gradient is the input image's, warped onto the template
     from menpo.feature import gradient
 
+    image, template, transform = scene()
+    warped = image.warp_to_mask(template.mask, transform, warp_landmarks=False)
+    linearisation = LinearisedImage(warped, gradient(image), template, transform)
+    assert linearisation.warped() is warped
+    # its gradient is the input image's, warped onto the template
     expected = gradient(image).warp_to_mask(
         template.mask, transform, warp_landmarks=False
     )
