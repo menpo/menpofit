@@ -132,9 +132,17 @@ class Residual(object):
         pass
 
     @abc.abstractmethod
+    def _compare(
+        self, linearisation: Linearisation, image: Image, template: Image
+    ) -> None:
+        # compares the warped image with the template, keeping what the update and the cost need
+        pass
+
+    @abc.abstractmethod
     def cost_closure(self) -> float:
         r"""
-        Method to compute the optimization cost.
+        Method to compute the optimization cost, of the last images compared
+        (by :meth:`steepest_descent_update` or :meth:`cost`).
 
         Returns
         -------
@@ -142,6 +150,30 @@ class Residual(object):
             The cost value.
         """
         pass
+
+    def cost(
+        self, linearisation: Linearisation, image: Image, template: Image
+    ) -> float:
+        r"""
+        The cost of a warped image against the template, without a step: the
+        cost of the warp a fit ends at, which no iteration compared.
+
+        Parameters
+        ----------
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises.
+        image : `menpo.image.MaskedImage`
+            The warped image.
+        template : `menpo.image.MaskedImage`
+            The template.
+
+        Returns
+        -------
+        cost : `float`
+            The cost value.
+        """
+        self._compare(linearisation, image, template)
+        return self.cost_closure()
 
 
 class SSD(Residual):
@@ -286,9 +318,14 @@ class SSD(Residual):
         sd_delta_p : ``(n_params,)`` `ndarray`
             The steepest descent parameter updates.
         """
+        self._compare(linearisation, image, template)
+        return sdi.T.dot(self._error_img)
+
+    def _compare(
+        self, linearisation: Linearisation, image: Image, template: Image
+    ) -> None:
         linearised, reference = linearisation.order(image, template)
         self._error_img = linearised.as_vector() - reference.as_vector()
-        return sdi.T.dot(self._error_img)
 
     def cost_closure(self) -> float:
         r"""
@@ -458,8 +495,7 @@ class FourierSSD(Residual):
         """
         # compute error image
         # error_img:  ch x h x w
-        linearised, reference = linearisation.order(image, template)
-        self._error_img = linearised.pixels - reference.pixels
+        self._compare(linearisation, image, template)
 
         # compute error image fft
         # fft_error_img:  ch x (h x w)
@@ -470,6 +506,12 @@ class FourierSSD(Residual):
         # fft_error_img:           (ch x h x w)
         # fft_sdu:        params
         return sdi.conjugate().T.dot(fft_error_img.ravel())
+
+    def _compare(
+        self, linearisation: Linearisation, image: Image, template: Image
+    ) -> None:
+        linearised, reference = linearisation.order(image, template)
+        self._error_img = linearised.pixels - reference.pixels
 
     def cost_closure(self) -> float:
         r"""
@@ -643,12 +685,18 @@ class ECC(Residual):
         """
         # e = lin - lambda ref for the linearised image lin and the other, ref:
         # dp = -H^-1 G^T e maximises their linearised correlation
+        self._compare(linearisation, image, template)
+        lin, ref = self._normalised
+        self._error_img = self._linearised_error(sdi, lin, ref)
+        return sdi.T.dot(self._error_img)
+
+    def _compare(
+        self, linearisation: Linearisation, image: Image, template: Image
+    ) -> None:
         linearised, reference = linearisation.order(image, template)
         lin = linearisation.features(linearised, self._normalised_vector)
         ref = linearisation.features(reference, self._normalised_vector)
         self._normalised: tuple[NDArray[Any], NDArray[Any]] = (lin, ref)
-        self._error_img = self._linearised_error(sdi, lin, ref)
-        return sdi.T.dot(self._error_img)
 
     def _normalised_vector(self, image: Image) -> NDArray[Any]:
         # the zero-mean, unit-norm image as a vector
@@ -681,7 +729,9 @@ class ECC(Residual):
 
     def cost_closure(self) -> float:
         r"""
-        Method to compute the optimization cost.
+        Method to compute the optimization cost: the correlation coefficient
+        of the two images, which the fit maximises, so it rises towards 1 as
+        the fit converges.
 
         Returns
         -------
@@ -843,20 +893,24 @@ class GradientImages(Residual):
         sd_delta_p : ``(n_params,)`` `ndarray`
             The steepest descent parameter updates.
         """
-        # compute the regularised gradients of the image and the template
-        linearised, reference = linearisation.order(image, template)
-        IWxp_grad = linearisation.features(linearised, self._features)
-        template_grad = linearisation.features(reference, self._features)
-
         # compute vectorized error_image
         # error_img: (dims x ch x pixels)
-        self._error_img = IWxp_grad.as_vector() - template_grad.as_vector()
+        self._compare(linearisation, image, template)
 
         # compute steepest descent update
         # sdi.T:      params x (dims x ch x pixels)
         # error_img:           (dims x ch x pixels)
         # sdu:        params
         return sdi.T.dot(self._error_img)
+
+    def _compare(
+        self, linearisation: Linearisation, image: Image, template: Image
+    ) -> None:
+        # the regularised gradients of the image and the template
+        linearised, reference = linearisation.order(image, template)
+        IWxp_grad = linearisation.features(linearised, self._features)
+        template_grad = linearisation.features(reference, self._features)
+        self._error_img = IWxp_grad.as_vector() - template_grad.as_vector()
 
     def cost_closure(self) -> float:
         r"""
@@ -1020,32 +1074,37 @@ class GradientCorrelation(Residual):
         sd_delta_p : ``(n_params,)`` `ndarray`
             The steepest descent parameter updates.
         """
-        # compute IGOs of the image and the template
-        # cos_phi, sin_phi:  ch x pixels
-        linearised, reference = linearisation.order(image, template)
-        IWxp_cos_phi, IWxp_sin_phi = linearisation.features(
-            linearised, self._orientations
-        )
-        cos_phi, sin_phi = linearisation.features(reference, self._orientations)
-
-        # compute error image: sin(phi_image - phi_template)
-        # error_img:  (ch x h x w)
-        self._error_img = (cos_phi * IWxp_sin_phi - sin_phi * IWxp_cos_phi).ravel()
+        # compute error image sin(phi_image - phi_template), and the step size
+        # N / sum(cos(phi_image - phi_template))
+        self._compare(linearisation, image, template)
 
         # compute steepest descent update
         # sdi:       (ch x pixels) x params
         # error_img: (ch x pixels)
         # sdu:                      params
         sdu = sdi.T.dot(self._error_img)
+        return self._l * sdu
 
-        # compute step size: N / sum(cos(phi_image - phi_template))
+    def _compare(
+        self, linearisation: Linearisation, image: Image, template: Image
+    ) -> None:
+        # the IGOs of the image and the template
+        # cos_phi, sin_phi:  ch x pixels
+        linearised, reference = linearisation.order(image, template)
+        IWxp_cos_phi, IWxp_sin_phi = linearisation.features(
+            linearised, self._orientations
+        )
+        cos_phi, sin_phi = linearisation.features(reference, self._orientations)
+        # error_img:  (ch x h x w)
+        self._error_img = (cos_phi * IWxp_sin_phi - sin_phi * IWxp_cos_phi).ravel()
         qp = np.sum(cos_phi * IWxp_cos_phi + sin_phi * IWxp_sin_phi)
         self._l = self._error_img.size / qp
-        return self._l * sdu
 
     def cost_closure(self) -> float:
         r"""
-        Method to compute the optimization cost.
+        Method to compute the optimization cost: the mean cosine of the
+        difference of the two images' gradient orientations, which the fit
+        maximises, so it rises towards 1 as the fit converges.
 
         Returns
         -------
