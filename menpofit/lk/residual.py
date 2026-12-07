@@ -729,20 +729,22 @@ class ECC(Residual):
 
     def cost_closure(self) -> float:
         r"""
-        Method to compute the optimization cost: the correlation coefficient
-        of the two images, which the fit maximises, so it rises towards 1 as
-        the fit converges.
+        Method to compute the optimization cost: one less the correlation
+        coefficient :math:`\rho` of the two images, which the fit maximises.
+        It is half the sum of squared differences of the zero-mean, unit-norm
+        images, :math:`1 - \rho = \frac{1}{2}\|\bar{w} - \bar{t}\|^2`, so it
+        is 0 for images equal up to gain and offset and falls as the fit
+        converges, as the other residuals' costs do.
 
         Returns
         -------
         cost : `float`
-            The cost value.
+            The cost value, in :math:`[0, 2]`.
         """
 
         def cost_closure(x: NDArray[Any], y: NDArray[Any]) -> Any:
-            return x.T.dot(y)
+            return 1 - x.T.dot(y)
 
-        # the correlation coefficient of the two images
         return cost_closure(*self._normalised)
 
     def __str__(self) -> str:
@@ -1102,18 +1104,22 @@ class GradientCorrelation(Residual):
 
     def cost_closure(self) -> float:
         r"""
-        Method to compute the optimization cost: the mean cosine of the
-        difference of the two images' gradient orientations, which the fit
-        maximises, so it rises towards 1 as the fit converges.
+        Method to compute the optimization cost: one less the mean cosine of
+        the difference :math:`\Delta\phi` of the two images' gradient
+        orientations, which the fit maximises. It is the mean of
+        :math:`1 - \cos\Delta\phi = 2 \sin^2(\Delta\phi / 2)`, so it is 0 for
+        equal orientations and falls as the fit converges, as the other
+        residuals' costs do.
 
         Returns
         -------
         cost : `float`
-            The cost value.
+            The cost value, in :math:`[0, 2]`.
         """
 
         def cost_closure(x: NDArray[Any]) -> Any:
-            return 1 / x
+            # x = N / sum(cos(dphi)), the step size
+            return 1 - 1 / x
 
         return cost_closure(self._l)
 
