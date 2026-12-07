@@ -16,6 +16,7 @@ def robust_pca_missing(
     lambda_: float | None = None,
     tol: float = 1e-6,
     max_iters: int = 1000,
+    chunk_size: int = 1 << 15,
 ) -> tuple[NDArray[Any], NDArray[Any]]:
     r"""Split a matrix with missing entries into a low-rank and a sparse part.
 
@@ -31,6 +32,12 @@ def robust_pca_missing(
     Lin, Chen and Ma, "The Augmented Lagrange Multiplier Method for Exact
     Recovery of Corrupted Low-Rank Matrices" (2010), as itwmm builds its
     in-the-wild texture models (Booth et al., TPAMI 2018).
+
+    The memory is that of four matrices the size of ``X``, in its type (so
+    ``float32`` data halves it): every other quantity is computed a chunk of
+    columns at a time, and the singular value thresholding uses the
+    eigendecomposition of the small Gram matrix over the shorter side
+    (accumulated in double precision).
 
     Parameters
     ----------
@@ -53,6 +60,8 @@ def robust_pca_missing(
         ``tol`` times :math:`\lVert X \rVert_F` (of the observed entries).
     max_iters : `int`, optional
         The most iterations.
+    chunk_size : `int`, optional
+        The number of columns (of the longer side) processed at once.
 
     Returns
     -------
@@ -66,31 +75,55 @@ def robust_pca_missing(
         raise ValueError(
             f"The mask is {observed.shape} and the data {X.shape}: they must match"
         )
+    if X.shape[0] > X.shape[1]:
+        A, E = robust_pca_missing(X.T, observed.T, lambda_, tol, max_iters, chunk_size)
+        return A.T, E.T
+    dtype = X.dtype if np.issubdtype(X.dtype, np.floating) else np.dtype(np.float64)
     # the missing entries take no part in the norms that set the step sizes
-    X = np.where(observed, X, 0).astype(X.dtype, copy=False)
+    X = np.where(observed, X, 0).astype(dtype, copy=False)
     m, n = X.shape
+    chunks = [slice(i, min(i + chunk_size, n)) for i in range(0, n, chunk_size)]
     if lambda_ is None:
         lambda_ = 1.0 / np.sqrt(max(m, n))
-    norm_fro = np.linalg.norm(X)
-    norm_two = np.linalg.norm(X, ord=2)
+    G = np.zeros((m, m))
+    for c in chunks:
+        Xc = X[:, c].astype(np.float64)
+        G += Xc @ Xc.T
+    norm_fro = float(np.sqrt(np.trace(G)))
     if norm_fro == 0:
         return np.zeros_like(X), np.zeros_like(X)
-    norm_inf = np.abs(X).max() / lambda_
-    Y = X / max(norm_two, norm_inf)
+    norm_two = float(np.sqrt(np.linalg.eigvalsh(G)[-1]))
+    norm_inf = float(np.abs(X).max()) / lambda_
+    Y = (X / max(norm_two, norm_inf)).astype(dtype, copy=False)
     A = np.zeros_like(X)
+    E = np.zeros_like(X)
     mu = 1.25 / norm_two
     mu_bar = mu * 1e7
     rho = 1.5
     for _ in range(max_iters):
-        T = X - A + Y / mu
-        # shrink the observed entries; the missing ones are whatever closes the constraint
-        E = np.where(observed, np.sign(T) * np.maximum(np.abs(T) - lambda_ / mu, 0), T)
-        U, s, Vt = np.linalg.svd(X - E + Y / mu, full_matrices=False)
-        rank = int((s > 1 / mu).sum())
-        A = (U[:, :rank] * (s[:rank] - 1 / mu)) @ Vt[:rank]
-        Z = X - A - E
-        Y = Y + mu * Z
+        # E: shrink the observed entries of X - A + Y / mu, the missing ones closing the constraint; and the Gram
+        # matrix of M = X - E + Y / mu, whose singular values, thresholded, give the new A
+        G[:] = 0
+        for c in chunks:
+            T = X[:, c] - A[:, c] + Y[:, c] / mu
+            E[:, c] = np.where(
+                observed[:, c], np.sign(T) * np.maximum(np.abs(T) - lambda_ / mu, 0), T
+            )
+            Mc = (X[:, c] - E[:, c] + Y[:, c] / mu).astype(np.float64)
+            G += Mc @ Mc.T
+        # M = U S V^T, so A = U max(S - 1/mu, 0) V^T = U diag(max(s - 1/mu, 0) / s) U^T M
+        eigenvalues, U = np.linalg.eigh(G)
+        s = np.sqrt(np.maximum(eigenvalues, 0))
+        keep = s > 1 / mu
+        K = (U[:, keep] * ((s[keep] - 1 / mu) / s[keep])) @ U[:, keep].T
+        residual = 0.0
+        for c in chunks:
+            Mc = (X[:, c] - E[:, c] + Y[:, c] / mu).astype(np.float64)
+            A[:, c] = K @ Mc
+            Z = X[:, c] - A[:, c] - E[:, c]
+            Y[:, c] += mu * Z
+            residual += float(np.sum(Z.astype(np.float64) ** 2))
         mu = min(mu * rho, mu_bar)
-        if np.linalg.norm(Z) < tol * norm_fro:
+        if np.sqrt(residual) < tol * norm_fro:
             break
     return A, E

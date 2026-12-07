@@ -317,3 +317,14 @@ def test_project_out_removes_the_span_of_a_basis_that_is_not_orthonormal() -> No
     assert_allclose(basis @ coefficients, x - P(x), atol=1e-12)
     with pytest.raises(ValueError):
         ProjectOut(rng.randn(3, 5))
+
+
+def test_project_out_of_a_basis_that_is_not_of_full_rank() -> None:
+    # a repeated column: the Gram matrix is singular, and the projection is still onto the complement of the span
+    rng = np.random.RandomState(7)
+    basis = rng.randn(30, 3)
+    basis = np.column_stack([basis, basis[:, 0]])
+    P = ProjectOut(basis)
+    x = rng.randn(30, 2)
+    assert_allclose(basis.T @ P(x), 0, atol=1e-10)
+    assert_allclose(P(P(x)), P(x), atol=1e-10)

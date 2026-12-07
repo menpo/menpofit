@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import scipy.linalg
 
 from menpofit.morphable_model.derivatives import (
     d_projection_d_camera_parameters,
@@ -151,9 +152,11 @@ def landmark_term(
 class ProjectOut:
     r"""The projection onto the orthogonal complement of a basis's span.
 
-    :math:`P = I - Q Q^T`, with :math:`Q` an orthonormal basis of the span
-    (from a QR decomposition): the basis need not be orthonormal itself, as a
-    texture basis sampled at a few points is not.
+    :math:`P = I - U (U^T U)^{-1} U^T`: the basis need not be orthonormal, as
+    a texture basis sampled at a few points is not. The small Gram matrix
+    :math:`U^T U` is factorised once (Cholesky, in double precision; a
+    least-squares solve if it is not positive definite), so a projection costs
+    two products with the basis.
 
     Parameters
     ----------
@@ -166,8 +169,20 @@ class ProjectOut:
             raise ValueError(
                 f"Cannot project out {basis.shape[1]} components from {basis.shape[0]} values"
             )
-        self.Q, _ = np.linalg.qr(basis)
+        self.basis = basis
+        gram = (basis.T @ basis).astype(np.float64)
+        try:
+            self._factor: Any = scipy.linalg.cho_factor(gram)
+            self._pinv = None
+        except np.linalg.LinAlgError:
+            self._factor = None
+            self._pinv = np.linalg.pinv(gram)
 
     def __call__(self, x: NDArray[Any]) -> NDArray[Any]:
         r"""Project a vector ``(n,)`` or the columns of a matrix ``(n, m)``."""
-        return x - self.Q @ (self.Q.T @ x)
+        coefficients = self.basis.T @ x
+        if self._factor is not None:
+            coefficients = scipy.linalg.cho_solve(self._factor, coefficients)
+        else:
+            coefficients = self._pinv @ coefficients
+        return x - self.basis @ coefficients

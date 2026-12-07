@@ -52,3 +52,24 @@ def test_the_mask_must_match_the_data() -> None:
 def test_nothing_observed_gives_zeros() -> None:
     A, E = robust_pca_missing(np.ones((3, 4)), np.zeros((3, 4), dtype=bool))
     assert not A.any() and not E.any()
+
+
+def test_the_result_does_not_depend_on_the_chunks_or_the_orientation() -> None:
+    X, observed, _ = low_rank_problem()
+    A, E = robust_pca_missing(X, observed, lambda_=1 / np.sqrt(60))
+    A_chunked, E_chunked = robust_pca_missing(
+        X, observed, lambda_=1 / np.sqrt(60), chunk_size=7
+    )
+    A_t, E_t = robust_pca_missing(
+        X.T.copy(), observed.T.copy(), lambda_=1 / np.sqrt(60)
+    )
+    assert_allclose(A_chunked, A, atol=1e-12 * np.abs(A).max())
+    assert_allclose(A_t.T, A, atol=1e-12 * np.abs(A).max())
+    assert_allclose(E_t.T, E, atol=1e-9 * np.abs(E).max())
+
+
+def test_float32_data_stays_float32() -> None:
+    X, observed, L = low_rank_problem()
+    A, E = robust_pca_missing(X.astype(np.float32), observed, lambda_=1 / np.sqrt(60))
+    assert A.dtype == E.dtype == np.float32
+    assert np.linalg.norm(A - L) / np.linalg.norm(L) < 1e-4

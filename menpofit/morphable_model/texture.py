@@ -11,7 +11,7 @@ rather than colours makes the fit's texture term robust to the lighting.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sized
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -150,24 +150,37 @@ def build_texture_model(
     visible : ``(n_samples, n_vertices)`` `ndarray` of `bool`
         Which vertices each sample saw.
     """
-    rows, visibility = [], []
+    # with a known number of samples, each goes straight into the data matrix (stacking a list would hold it twice)
+    n_samples = (
+        len(features_and_meshes) if isinstance(features_and_meshes, Sized) else None
+    )
+    X: NDArray[Any] | None = None
+    rows: list[NDArray[Any]] = []
+    visibility = []
     n_channels = 0
-    for feature_image, mesh in features_and_meshes:
+    for i, (feature_image, mesh) in enumerate(features_and_meshes):
         features = sample_vertex_features(feature_image, mesh)
         n_channels = features.shape[1]
-        rows.append(features.astype(dtype).ravel())
+        row = features.astype(dtype).ravel()
+        if n_samples is not None:
+            if X is None:
+                X = np.empty((n_samples, row.size), dtype=dtype)
+            X[i] = row
+        else:
+            rows.append(row)
         visibility.append(vertex_visibility(mesh))
-    if not rows:
+    if not visibility:
         raise ValueError("No images to build a texture model from")
-    X = np.stack(rows)
-    del rows
+    if X is None:
+        X = np.stack(rows)
+        del rows
     visible = np.stack(visibility)
     # each vertex's channels are observed together
     observed = np.repeat(visible, n_channels, axis=1)
-    A, _ = robust_pca_missing(
+    A, E = robust_pca_missing(
         X, observed, lambda_=lambda_, tol=tol, max_iters=max_iters
     )
-    del X, observed
+    del X, E, observed
     if np.allclose(A, A[0]):
         raise ValueError(
             "The robust PCA left the same texture for every sample (no variance): "
