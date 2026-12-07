@@ -136,7 +136,8 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
     n_iterations : `int` or `list` of `int`, optional
         The number of iterations (cascades) of each level. If `list`, it must
         specify a value per scale. If `int`, then it defines the total number of
-        iterations (cascades) over all scales.
+        iterations (cascades) over all scales, split as evenly as possible with
+        the finer scales taking any remainder.
     n_perturbations : `int`, optional
         The number of perturbations to be generated from each of the bounding
         boxes using `perturb_from_gt_bounding_box`.
@@ -174,7 +175,7 @@ class SupervisedDescentFitter(MultiScaleNonParametricFitter):
         patch_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
         patch_shape: Sequence[Any] = (17, 17),
         scales: Sequence[Any] = (0.5, 1.0),
-        n_iterations: int = 3,
+        n_iterations: int = 4,
         n_perturbations: int = 30,
         perturb_from_gt_bounding_box: Callable[
             ..., PointCloud
@@ -601,7 +602,8 @@ class SDM(SupervisedDescentFitter):
     n_iterations : `int` or `list` of `int`, optional
         The number of iterations (cascades) of each level. If `list`, it must
         specify a value per scale. If `int`, then it defines the total number of
-        iterations (cascades) over all scales.
+        iterations (cascades) over all scales, split as evenly as possible with
+        the finer scales taking any remainder.
     n_perturbations : `int`, optional
         The number of perturbations to be generated from each of the bounding
         boxes using `perturb_from_gt_bounding_box`.
@@ -632,7 +634,7 @@ class SDM(SupervisedDescentFitter):
         patch_features: Callable[..., Any] | Sequence[Callable[..., Any]] = no_op,
         patch_shape: Sequence[Any] = (17, 17),
         scales: Sequence[Any] = (0.5, 1.0),
-        n_iterations: int = 3,
+        n_iterations: int = 4,
         n_perturbations: int = 30,
         perturb_from_gt_bounding_box: Callable[
             ..., PointCloud
@@ -711,7 +713,8 @@ class RegularizedSDM(SupervisedDescentFitter):
     n_iterations : `int` or `list` of `int`, optional
         The number of iterations (cascades) of each level. If `list`, it must
         specify a value per scale. If `int`, then it defines the total number of
-        iterations (cascades) over all scales.
+        iterations (cascades) over all scales, split as evenly as possible with
+        the finer scales taking any remainder.
     n_perturbations : `int`, optional
         The number of perturbations to be generated from each of the bounding
         boxes using `perturb_from_gt_bounding_box`.
