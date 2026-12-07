@@ -94,3 +94,5 @@ exclude = ["menpofit/_version.py"]
 [tool.ty.analysis]
 # optional dependencies, as in mypy's ignore_missing_imports above
 allowed-unresolved-imports = ["dlib", "dlib.**", "pyfftw", "pyfftw.**"]
+# dlib is a compiled module without types: where it is installed, its names are Any
+replace-imports-with-any = ["dlib", "dlib.**"]
