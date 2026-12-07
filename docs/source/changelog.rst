@@ -371,6 +371,7 @@ types. Nothing changes when the code runs.
 
 Github Pull Requests
 ....................
+- `#201`_ ``menpofit.morphable_model.error``: the dense 3D error of the 3dMDLab and 4DMaja benchmarks (@patricksnape)
 - `#200`_ ``menpofit.morphable_model``: ``MorphableModelFitter`` and ``MorphableModelResult`` (@patricksnape)
 - `#199`_ ``menpofit.morphable_model``: project-out and simultaneous Gauss-Newton 3DMM fitting (@patricksnape)
 - `#198`_ ``menpofit.morphable_model``: the terms of a 3DMM fit and their Gauss-Newton system (@patricksnape)
@@ -479,6 +480,7 @@ Github Pull Requests
 .. _#193: https://github.com/menpo/menpofit/pull/193
 .. _#194: https://github.com/menpo/menpofit/pull/194
 .. _#195: https://github.com/menpo/menpofit/pull/195
+.. _#201: https://github.com/menpo/menpofit/pull/201
 .. _#200: https://github.com/menpo/menpofit/pull/200
 .. _#199: https://github.com/menpo/menpofit/pull/199
 .. _#198: https://github.com/menpo/menpofit/pull/198
