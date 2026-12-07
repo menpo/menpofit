@@ -193,28 +193,36 @@ class LinearisedImage(Linearisation):
 
     Parameters
     ----------
-    image : `menpo.image.Image`
-        The input image.
+    warped_image : `menpo.image.MaskedImage`
+        The input image warped onto the template by `transform`.
+    image_gradient : `menpo.image.Image`
+        The gradient of the input image, in its own frame
+        (``menpo.feature.gradient(image)``). It does not change while the
+        warp does, so a fit computes it once.
     template : `menpo.image.MaskedImage`
         The template.
     transform : `subclass` of :map:`DP` and :map:`DX`
         The current warp, from the template frame to the input image.
     """
 
-    def __init__(self, image: Image, template: MaskedImage, transform: Any) -> None:
-        self.image = image
+    def __init__(
+        self,
+        warped_image: Image,
+        image_gradient: Image,
+        template: MaskedImage,
+        transform: Any,
+    ) -> None:
+        self.warped_image = warped_image
+        self.image_gradient = image_gradient
         self.template = template
         self.transform = transform
 
     def warped(self) -> Image:
-        return self.image.warp_to_mask(
-            self.template.mask, self.transform, warp_landmarks=False
-        )
+        return self.warped_image
 
     def gradient(self) -> MaskedImage:
         # the input image's gradient, warped onto the template
-        grad = gradient(self.image)
-        return grad.warp_to_mask(
+        return self.image_gradient.warp_to_mask(
             self.template.mask, self.transform, warp_landmarks=False
         )
 
