@@ -6,6 +6,19 @@
 Fitting 3D Morphable Models to images. Needs menpo3d: install
 ``menpofit[3d]``.
 
+Algorithms
+----------
+Gauss-Newton algorithms that fit the model's shape and the camera to an image,
+from itwmm (Booth et al., TPAMI 2018).
+
+.. toctree::
+    :maxdepth: 1
+
+    ProjectOutForwardAdditive
+    SimultaneousForwardAdditive
+    MorphableModelLucasKanade
+    MorphableModelAlgorithmResult
+
 Camera derivatives
 ------------------
 The derivatives of a camera's projection with respect to the shape parameters
