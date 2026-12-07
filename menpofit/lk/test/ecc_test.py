@@ -11,6 +11,7 @@ from menpofit.lk.algorithm import (
     ForwardCompositional,
     InverseCompositional,
 )
+from menpofit.lk.linearisation import LinearisedTemplate, LinearisedWarpedImage
 from menpofit.lk.residual import ECC
 from menpofit.transform import DifferentiableAlignmentAffine
 
@@ -44,10 +45,10 @@ def _fit(algorithm_cls, residual, n_iters, seed=0, magnitude=1.5):
 
 @pytest.mark.parametrize("inverse", [False, True])
 def test_ecc_step_maximises_the_linearised_correlation(inverse):
-    # forward algorithms linearise the image w: maximise t^T (w + G dp) / |w + G dp|
-    # with dp = -H^-1 sdu; the inverse one linearises the template t: maximise
-    # w^T (t + G dp) / |t + G dp| with dp = H^-1 sdu. The forward step used the
-    # inverse form l w - t, and the inverse step the forward lambda
+    # forward algorithms linearise the image w: maximise t^T (w + G dp) / |w + G dp|;
+    # the inverse one linearises the template t: maximise w^T (t + G dp) / |t + G dp|.
+    # The forward step used the inverse form l w - t, and the inverse step the
+    # forward lambda
     rng = np.random.RandomState(0)
     n_pixels, n_params = 300, 4
     template = Image(rng.randn(1, 15, 20))
@@ -55,14 +56,15 @@ def test_ecc_step_maximises_the_linearised_correlation(inverse):
     G = 0.05 * rng.randn(n_pixels, n_params)
     ecc = ECC()
     H = ecc.hessian(G)
-    update = (
-        ecc.inverse_steepest_descent_update if inverse else ecc.steepest_descent_update
+    linearisation = (
+        LinearisedTemplate(template) if inverse else LinearisedWarpedImage(image)
     )
-    sdu = update(G, image, template)
+    sdu = ecc.steepest_descent_update(G, linearisation, image, template)
     w = ecc._normalise_images(image).as_vector()
     t = ecc._normalise_images(template).as_vector()
     linearised, other = (t, w) if inverse else (w, t)
-    dp = np.linalg.solve(H, sdu) * (1 if inverse else -1)
+    # every algorithm steps by dp = -H^-1 sdu
+    dp = -np.linalg.solve(H, sdu)
 
     def rho(d):
         v = linearised + G.dot(d)

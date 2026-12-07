@@ -7,8 +7,9 @@ import numpy as np
 from numpy.fft import fftn, ifftn, fft2
 import scipy.linalg
 
-from menpo.feature import gradient, normalize_norm
-from menpo.image.masked import MaskedImage
+from menpo.feature import normalize_norm
+
+from .linearisation import Linearisation, template_frame_gradient
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -26,103 +27,22 @@ class Residual(object):
     """
 
     @classmethod
-    def gradient(
-        cls, image: Image, forward: tuple[MaskedImage, Any] | None = None
-    ) -> Any:
+    def gradient(cls, image: Image) -> Any:
         r"""
-        Calculates the gradients of the given method.
-
-        If `forward` is provided, then the gradients are warped
-        (as required in the forward additive algorithm)
+        Calculates the gradient of an image in the template frame (the
+        template, or an image warped onto it), set to zero on the boundary of
+        its mask.
 
         Parameters
         ----------
-        image : `menpo.image.Image`
-            The image to calculate the gradients for
-        forward : `tuple` or ``None``, optional
-            ``(template, transform)`` in the forward additive algorithm: the
-            gradient of the input image is computed and warped into the
-            template frame by `transform`. ``None`` when `image` is already in
-            the template frame (the template in inverse compositional, the
-            warped image in forward compositional): its gradient is computed
-            and set to zero on the boundary of its mask.
+        image : `menpo.image.MaskedImage`
+            The image to calculate the gradients for.
         """
-        if forward:
-            # Calculate the gradient over the image
-            # grad:  (dims x ch) x H x W
-            grad = gradient(image)
-            # Warp gradient for forward additive using the given transform
-            # grad:  (dims x ch) x h x w
-            template, transform = forward
-            grad = grad.warp_to_mask(template.mask, transform, warp_landmarks=False)
-        else:
-            # Calculate the gradient over the image and set one pixels along
-            # the boundary of the image mask to zero (no reliable gradient
-            # can be computed there!)
-            # grad:  (dims x ch) x h x w
-            grad = gradient(image)
-            # inverse algorithms always pass masked (warped) images
-            assert isinstance(grad, MaskedImage)
-            grad = grad.set_boundary_pixels()
-        return grad
-
-    @staticmethod
-    def _in_template_frame(
-        image: Image, dW_dp: NDArray[Any], forward: tuple[MaskedImage, Any] | None
-    ) -> tuple[Image, NDArray[Any]]:
-        r"""
-        Expresses the linearisation of the forward additive algorithm in the
-        template frame, for residuals whose features are computed on the
-        warped image (derivatives of the warped image in template coordinates).
-
-        A change :math:`\Delta p` of the warp moves the warped image
-        :math:`I(W(x;p))` by :math:`\delta x = (\partial W / \partial x)^{-1}
-        (\partial W / \partial p) \Delta p` in the template frame, so the
-        steepest descent images are those of the forward compositional
-        algorithm on the warped image with that Jacobian.
-
-        Parameters
-        ----------
-        image : `menpo.image.Image`
-            The input image (forward additive) or the image the steepest
-            descent images are computed on (other algorithms).
-        dW_dp : ``(n_dims, h, w, n_params)`` `ndarray`
-            The Jacobian of the warp.
-        forward : `tuple` or ``None``
-            ``(template, transform)`` in the forward additive algorithm,
-            ``None`` otherwise (then `image` and `dW_dp` are returned as they
-            are).
-
-        Returns
-        -------
-        image : `menpo.image.Image`
-            The image warped into the template frame.
-        dx_dp : ``(n_dims, h, w, n_params)`` `ndarray`
-            :math:`(\partial W / \partial x)^{-1} \partial W / \partial p`.
-        """
-        if not forward:
-            return image, dW_dp
-        template, transform = forward
-        IWxp = image.warp_to_mask(template.mask, transform, warp_landmarks=False)
-        # dW_dx[i, j, k]: derivative of the j'th coordinate of the warp of the
-        # i'th pixel with respect to its k'th coordinate (axis 0 may have
-        # length 1 for affine warps)
-        dW_dx = transform.d_dx(template.indices())
-        dx_dW = np.linalg.inv(dW_dx)
-        dx_dW = np.broadcast_to(
-            dx_dW.reshape((-1,) + dW_dp.shape[1:-1] + dx_dW.shape[-2:])
-            if dx_dW.shape[0] > 1
-            else dx_dW,
-            dW_dp.shape[1:-1] + dx_dW.shape[-2:],
-        )
-        return IWxp, np.einsum("...jk,k...p->j...p", dx_dW, dW_dp)
+        return template_frame_gradient(image)
 
     @abc.abstractmethod
     def steepest_descent_images(
-        self,
-        image: Image,
-        dW_dp: NDArray[Any],
-        forward: tuple[MaskedImage, Any] | None = None,
+        self, linearisation: Linearisation, dW_dp: NDArray[Any]
     ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
@@ -137,18 +57,10 @@ class Residual(object):
 
         Parameters
         ----------
-        image : `menpo.image.Image`
-            The image to calculate the steepest descent images from, could be
-            either the template or input image depending on which framework is
-            used.
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
         dW_dp : `ndarray`
             The Jacobian of the warp.
-        forward : `tuple` or ``None``, optional
-            ``(template, transform)`` in the forward additive algorithm, where
-            `image` is the input image and the steepest descent images are
-            those of the image warped by the current `transform`. ``None``
-            when `image` is already in the template frame: the template in
-            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
@@ -185,7 +97,11 @@ class Residual(object):
 
     @abc.abstractmethod
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self,
+        sdi: NDArray[Any],
+        linearisation: Linearisation,
+        image: Image,
+        template: Image,
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -199,38 +115,13 @@ class Residual(object):
         ----------
         J : ``(N, n_params)`` `ndarray`
             The steepest descent images.
-        image : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
-        template : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
-
-        Returns
-        -------
-        sd_delta_p : ``(n_params,)`` `ndarray`
-            The steepest descent parameter updates.
-        """
-        pass
-
-    def inverse_steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
-    ) -> NDArray[Any]:
-        r"""
-        Calculates the steepest descent parameter updates of the inverse
-        compositional algorithm, whose steepest descent images `sdi` are those
-        of the template.
-
-        It is :meth:`steepest_descent_update`: the algorithm applies the
-        update with the opposite sign. A residual for which linearising the
-        template, not the warped image, changes more than the sign overrides
-        it.
-
-        Parameters
-        ----------
-        sdi : ``(N, n_params)`` `ndarray`
-            The steepest descent images of the template.
-        image : `menpo.image.Image`
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
+            The error is the linearised image's less the other's
+            (:meth:`Linearisation.order`).
+        image : `menpo.image.MaskedImage`
             The warped image.
-        template : `menpo.image.Image`
+        template : `menpo.image.MaskedImage`
             The template.
 
         Returns
@@ -238,7 +129,7 @@ class Residual(object):
         sd_delta_p : ``(n_params,)`` `ndarray`
             The steepest descent parameter updates.
         """
-        return self.steepest_descent_update(sdi, image, template)
+        pass
 
     @abc.abstractmethod
     def cost_closure(self) -> float:
@@ -268,10 +159,7 @@ class SSD(Residual):
         self._kernel = kernel
 
     def steepest_descent_images(
-        self,
-        image: Image,
-        dW_dp: NDArray[Any],
-        forward: tuple[MaskedImage, Any] | None = None,
+        self, linearisation: Linearisation, dW_dp: NDArray[Any]
     ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
@@ -286,18 +174,10 @@ class SSD(Residual):
 
         Parameters
         ----------
-        image : `menpo.image.Image`
-            The image to calculate the steepest descent images from, could be
-            either the template or input image depending on which framework is
-            used.
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
         dW_dp : `ndarray`
             The Jacobian of the warp.
-        forward : `tuple` or ``None``, optional
-            ``(template, transform)`` in the forward additive algorithm, where
-            `image` is the input image and the steepest descent images are
-            those of the image warped by the current `transform`. ``None``
-            when `image` is already in the template frame: the template in
-            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
@@ -306,9 +186,10 @@ class SSD(Residual):
         """
         # compute gradient
         # grad:  dims x ch x h x w
-        nabla = self.gradient(image, forward=forward)
-        nabla = nabla.as_vector().reshape(
-            (image.n_dims, image.n_channels) + nabla.shape
+        grad = linearisation.gradient()
+        n_dims = grad.n_dims
+        nabla = grad.as_vector().reshape(
+            (n_dims, grad.n_channels // n_dims) + grad.shape
         )
 
         # compute steepest descent images
@@ -373,7 +254,11 @@ class SSD(Residual):
         return H
 
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self,
+        sdi: NDArray[Any],
+        linearisation: Linearisation,
+        image: Image,
+        template: Image,
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -387,17 +272,22 @@ class SSD(Residual):
         ----------
         sdi : ``(N, n_params)`` `ndarray`
             The steepest descent images.
-        image : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
-        template : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
+            The error is the linearised image's less the other's
+            (:meth:`Linearisation.order`).
+        image : `menpo.image.MaskedImage`
+            The warped image.
+        template : `menpo.image.MaskedImage`
+            The template.
 
         Returns
         -------
         sd_delta_p : ``(n_params,)`` `ndarray`
             The steepest descent parameter updates.
         """
-        self._error_img = image.as_vector() - template.as_vector()
+        linearised, reference = linearisation.order(image, template)
+        self._error_img = linearised.as_vector() - reference.as_vector()
         return sdi.T.dot(self._error_img)
 
     def cost_closure(self) -> float:
@@ -442,10 +332,7 @@ class FourierSSD(Residual):
         self._kernel = kernel
 
     def steepest_descent_images(
-        self,
-        image: Image,
-        dW_dp: NDArray[Any],
-        forward: tuple[MaskedImage, Any] | None = None,
+        self, linearisation: Linearisation, dW_dp: NDArray[Any]
     ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
@@ -460,18 +347,10 @@ class FourierSSD(Residual):
 
         Parameters
         ----------
-        image : `menpo.image.Image`
-            The image to calculate the steepest descent images from, could be
-            either the template or input image depending on which framework is
-            used.
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
         dW_dp : `ndarray`
             The Jacobian of the warp.
-        forward : `tuple` or ``None``, optional
-            ``(template, transform)`` in the forward additive algorithm, where
-            `image` is the input image and the steepest descent images are
-            those of the image warped by the current `transform`. ``None``
-            when `image` is already in the template frame: the template in
-            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
@@ -480,9 +359,10 @@ class FourierSSD(Residual):
         """
         # compute gradient
         # grad:  dims x ch x h x w
-        nabla = self.gradient(image, forward=forward)
-        nabla = nabla.as_vector().reshape(
-            (image.n_dims, image.n_channels) + nabla.shape
+        grad = linearisation.gradient()
+        n_dims = grad.n_dims
+        nabla = grad.as_vector().reshape(
+            (n_dims, grad.n_channels // n_dims) + grad.shape
         )
 
         # compute steepest descent images
@@ -544,7 +424,11 @@ class FourierSSD(Residual):
         return H
 
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self,
+        sdi: NDArray[Any],
+        linearisation: Linearisation,
+        image: Image,
+        template: Image,
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -558,10 +442,14 @@ class FourierSSD(Residual):
         ----------
         sdi : ``(N, n_params)`` `ndarray`
             The steepest descent images.
-        image : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
-        template : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
+            The error is the linearised image's less the other's
+            (:meth:`Linearisation.order`).
+        image : `menpo.image.MaskedImage`
+            The warped image.
+        template : `menpo.image.MaskedImage`
+            The template.
 
         Returns
         -------
@@ -570,7 +458,8 @@ class FourierSSD(Residual):
         """
         # compute error image
         # error_img:  ch x h x w
-        self._error_img = image.pixels - template.pixels
+        linearised, reference = linearisation.order(image, template)
+        self._error_img = linearised.pixels - reference.pixels
 
         # compute error image fft
         # fft_error_img:  ch x (h x w)
@@ -624,10 +513,7 @@ class ECC(Residual):
         return normalize_norm(image)
 
     def steepest_descent_images(
-        self,
-        image: Image,
-        dW_dp: NDArray[Any],
-        forward: tuple[MaskedImage, Any] | None = None,
+        self, linearisation: Linearisation, dW_dp: NDArray[Any]
     ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
@@ -642,18 +528,10 @@ class ECC(Residual):
 
         Parameters
         ----------
-        image : `menpo.image.Image`
-            The image to calculate the steepest descent images from, could be
-            either the template or input image depending on which framework is
-            used.
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
         dW_dp : `ndarray`
             The Jacobian of the warp.
-        forward : `tuple` or ``None``, optional
-            ``(template, transform)`` in the forward additive algorithm, where
-            `image` is the input image and the steepest descent images are
-            those of the image warped by the current `transform`. ``None``
-            when `image` is already in the template frame: the template in
-            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
@@ -662,19 +540,16 @@ class ECC(Residual):
         """
         # compute the gradient of the normalised image
         # gradient:  dims x ch x pixels
-        if forward:
-            # the error compares the normalised warped image, so the gradient of
-            # the image is divided by the norm of the zero-mean warped region
-            # (the mean is a constant and does not change the gradient)
-            template, transform = forward
-            IWxp = image.warp_to_mask(template.mask, transform, warp_landmarks=False)
-            w = IWxp.as_vector()
-            grad = self.gradient(image, forward=forward)
-            grad_pixels = grad.as_vector() / np.linalg.norm(w - w.mean())
-        else:
-            grad = self.gradient(self._normalise_images(image))
-            grad_pixels = grad.as_vector()
-        grad_pixels = grad_pixels.reshape((image.n_dims, image.n_channels) + grad.shape)
+        # the error compares the zero-mean, unit-norm images, so the gradient of
+        # the linearised image is divided by the norm of its zero-mean region in
+        # the template frame (the mean is a constant and has no gradient)
+        w = linearisation.warped().as_vector()
+        grad = linearisation.gradient()
+        n_dims = grad.n_dims
+        grad_pixels = grad.as_vector() / np.linalg.norm(w - w.mean())
+        grad_pixels = grad_pixels.reshape(
+            (n_dims, grad.n_channels // n_dims) + grad.shape
+        )
 
         # compute steepest descent images
         # gradient: dims x ch x pixels
@@ -726,7 +601,11 @@ class ECC(Residual):
         return H
 
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self,
+        sdi: NDArray[Any],
+        linearisation: Linearisation,
+        image: Image,
+        template: Image,
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -739,45 +618,22 @@ class ECC(Residual):
         :math:`\Delta p = H^{-1} G^T (\lambda r - l)` and
         :math:`\lambda = \frac{\|l\|^2 - l^T P l}{r^T l - r^T P l}` (eq. 23
         when the denominator is not positive). The forward algorithms
-        linearise the image (:math:`l = w`, :math:`r = t`) and the returned
-        :math:`G^T (w - \lambda t)` is negated; the inverse algorithm
-        linearises the template (:meth:`inverse_steepest_descent_update`).
+        linearise the image (:math:`l = w`, :math:`r = t`), the inverse one
+        the template (:math:`l = t`, :math:`r = w`): the returned update is
+        :math:`G^T (l - \lambda r)`, applied as
+        :math:`\Delta p = -H^{-1} G^T (l - \lambda r)`.
 
         Parameters
         ----------
         sdi : ``(N, n_params)`` `ndarray`
             The steepest descent images.
-        image : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
-        template : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
-
-        Returns
-        -------
-        sd_delta_p : ``(n_params,)`` `ndarray`
-            The steepest descent parameter updates.
-        """
-        # the forward algorithms linearise the warped image: dp = -H^-1 G^T (w - l t)
-        w, t = self._normalise(image, template)
-        self._error_img = self._linearised_error(sdi, w, t)
-        return sdi.T.dot(self._error_img)
-
-    def inverse_steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
-    ) -> NDArray[Any]:
-        r"""
-        Calculates the steepest descent parameter updates of the inverse
-        compositional algorithm, which linearises the template
-        (:math:`l = t`, :math:`r = w` in :meth:`steepest_descent_update`):
-        the returned :math:`G^T (\lambda w - t)` is the template's update.
-
-        Parameters
-        ----------
-        sdi : ``(N, n_params)`` `ndarray`
-            The steepest descent images of the template.
-        image : `menpo.image.Image`
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
+            The error is the linearised image's less the other's
+            (:meth:`Linearisation.order`).
+        image : `menpo.image.MaskedImage`
             The warped image.
-        template : `menpo.image.Image`
+        template : `menpo.image.MaskedImage`
             The template.
 
         Returns
@@ -785,20 +641,14 @@ class ECC(Residual):
         sd_delta_p : ``(n_params,)`` `ndarray`
             The steepest descent parameter updates.
         """
-        # dp = H^-1 G^T (l w - t)
-        w, t = self._normalise(image, template)
-        self._error_img = -self._linearised_error(sdi, t, w)
+        # e = lin - lambda ref for the linearised image lin and the other, ref:
+        # dp = -H^-1 G^T e maximises their linearised correlation
+        linearised, reference = linearisation.order(image, template)
+        lin = self._normalise_images(linearised).as_vector()
+        ref = self._normalise_images(reference).as_vector()
+        self._normalised: tuple[NDArray[Any], NDArray[Any]] = (lin, ref)
+        self._error_img = self._linearised_error(sdi, lin, ref)
         return sdi.T.dot(self._error_img)
-
-    def _normalise(
-        self, image: Image, template: Image
-    ) -> tuple[NDArray[Any], NDArray[Any]]:
-        # the zero-mean, unit-norm warped image and template, as vectors
-        self._normalised_IWxp: NDArray[np.float64] = self._normalise_images(
-            image
-        ).as_vector()
-        self._normalised_template = self._normalise_images(template).as_vector()
-        return self._normalised_IWxp, self._normalised_template
 
     def _linearised_error(
         self, sdi: NDArray[Any], lin: NDArray[Any], ref: NDArray[Any]
@@ -838,7 +688,8 @@ class ECC(Residual):
         def cost_closure(x: NDArray[Any], y: NDArray[Any]) -> Any:
             return x.T.dot(y)
 
-        return cost_closure(self._normalised_IWxp, self._normalised_template)
+        # the correlation coefficient of the two images
+        return cost_closure(*self._normalised)
 
     def __str__(self) -> str:
         return "Enhanced Correlation Coefficient Residual"
@@ -864,10 +715,7 @@ class GradientImages(Residual):
         return grad
 
     def steepest_descent_images(
-        self,
-        image: Image,
-        dW_dp: NDArray[Any],
-        forward: tuple[MaskedImage, Any] | None = None,
+        self, linearisation: Linearisation, dW_dp: NDArray[Any]
     ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
@@ -882,26 +730,18 @@ class GradientImages(Residual):
 
         Parameters
         ----------
-        image : `menpo.image.Image`
-            The image to calculate the steepest descent images from, could be
-            either the template or input image depending on which framework is
-            used.
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
         dW_dp : `ndarray`
             The Jacobian of the warp.
-        forward : `tuple` or ``None``, optional
-            ``(template, transform)`` in the forward additive algorithm, where
-            `image` is the input image and the steepest descent images are
-            those of the image warped by the current `transform`. ``None``
-            when `image` is already in the template frame: the template in
-            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
         VT_dW_dp : ``(N, n_params)`` `ndarray`
             The steepest descent images
         """
-        # the forward additive algorithm is linearised in the template frame
-        image, dW_dp = self._in_template_frame(image, dW_dp, forward)
+        # the linearised image and the Jacobian in the template frame
+        image, dW_dp = linearisation.in_template_frame(dW_dp)
         n_dims = image.n_dims
         n_channels = image.n_channels
 
@@ -969,7 +809,11 @@ class GradientImages(Residual):
         return H
 
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self,
+        sdi: NDArray[Any],
+        linearisation: Linearisation,
+        image: Image,
+        template: Image,
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -983,10 +827,14 @@ class GradientImages(Residual):
         ----------
         sdi : ``(N, n_params)`` `ndarray`
             The steepest descent images.
-        image : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
-        template : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
+            The error is the linearised image's less the other's
+            (:meth:`Linearisation.order`).
+        image : `menpo.image.MaskedImage`
+            The warped image.
+        template : `menpo.image.MaskedImage`
+            The template.
 
         Returns
         -------
@@ -994,8 +842,9 @@ class GradientImages(Residual):
             The steepest descent parameter updates.
         """
         # compute the regularised gradients of the image and the template
-        IWxp_grad = self._regularise_gradients(self.gradient(image))
-        template_grad = self._regularise_gradients(self.gradient(template))
+        linearised, reference = linearisation.order(image, template)
+        IWxp_grad = self._regularise_gradients(self.gradient(linearised))
+        template_grad = self._regularise_gradients(self.gradient(reference))
 
         # compute vectorized error_image
         # error_img: (dims x ch x pixels)
@@ -1047,10 +896,7 @@ class GradientCorrelation(Residual):
         return np.cos(phi), np.sin(phi)
 
     def steepest_descent_images(
-        self,
-        image: Image,
-        dW_dp: NDArray[Any],
-        forward: tuple[MaskedImage, Any] | None = None,
+        self, linearisation: Linearisation, dW_dp: NDArray[Any]
     ) -> tuple[NDArray[Any], NDArray[Any]]:
         r"""
         Calculates the standard steepest descent images.
@@ -1065,26 +911,18 @@ class GradientCorrelation(Residual):
 
         Parameters
         ----------
-        image : `menpo.image.Image`
-            The image to calculate the steepest descent images from, could be
-            either the template or input image depending on which framework is
-            used.
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
         dW_dp : `ndarray`
             The Jacobian of the warp.
-        forward : `tuple` or ``None``, optional
-            ``(template, transform)`` in the forward additive algorithm, where
-            `image` is the input image and the steepest descent images are
-            those of the image warped by the current `transform`. ``None``
-            when `image` is already in the template frame: the template in
-            inverse compositional, the warped image in forward compositional.
 
         Returns
         -------
         VT_dW_dp : ``(N, n_params)`` `ndarray`
             The steepest descent images
         """
-        # the forward additive algorithm is linearised in the template frame
-        image, dW_dp = self._in_template_frame(image, dW_dp, forward)
+        # the linearised image and the Jacobian in the template frame
+        image, dW_dp = linearisation.in_template_frame(dW_dp)
         n_dims = image.n_dims
         n_channels = image.n_channels
 
@@ -1178,7 +1016,11 @@ class GradientCorrelation(Residual):
         return H
 
     def steepest_descent_update(
-        self, sdi: NDArray[Any], image: Image, template: Image
+        self,
+        sdi: NDArray[Any],
+        linearisation: Linearisation,
+        image: Image,
+        template: Image,
     ) -> NDArray[Any]:
         r"""
         Calculates the steepest descent parameter updates.
@@ -1192,10 +1034,14 @@ class GradientCorrelation(Residual):
         ----------
         sdi : ``(N, n_params)`` `ndarray`
             The steepest descent images.
-        image : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
-        template : `menpo.image.Image`
-            Either the warped image or the template (depending on the framework)
+        linearisation : :map:`Linearisation`
+            What the algorithm linearises: the template, or the warped image.
+            The error is the linearised image's less the other's
+            (:meth:`Linearisation.order`).
+        image : `menpo.image.MaskedImage`
+            The warped image.
+        template : `menpo.image.MaskedImage`
+            The template.
 
         Returns
         -------
@@ -1204,8 +1050,9 @@ class GradientCorrelation(Residual):
         """
         # compute IGOs of the image and the template
         # cos_phi, sin_phi:  ch x pixels
-        IWxp_cos_phi, IWxp_sin_phi = self._orientations(image)
-        cos_phi, sin_phi = self._orientations(template)
+        linearised, reference = linearisation.order(image, template)
+        IWxp_cos_phi, IWxp_sin_phi = self._orientations(linearised)
+        cos_phi, sin_phi = self._orientations(reference)
 
         # compute error image: sin(phi_image - phi_template)
         # error_img:  (ch x h x w)
