@@ -26,6 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      # libx11-dev: the 3d extra's menpo3d needs moderngl, whose glcontext has no Linux wheel for the newest Python
+      # yet, and its source build needs Xlib.h
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev
       - run: uv sync --python ${{ matrix.python }} --group dev --extra 3d
       - run: uv run pytest -q
       # type checking on every version we test (the numpy and scipy stubs differ between them), against menpo's
