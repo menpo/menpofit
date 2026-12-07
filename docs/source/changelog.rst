@@ -175,6 +175,9 @@ fitted; what each does to the fits is measured below. The API changes they bring
   (`#177`_). ``mccf`` and ``imccf`` return ``sXX`` as a dense ``(k, k, h, w)`` array, not a sparse matrix (`#183`_):
   a CLM pickled before still fits, but cannot be incremented.
 - ``UnifiedAlgorithm`` and its subclasses no longer take ``response_covariance`` (`#182`_).
+- ``CorrelationFilterExpertEnsemble.auto_correlations`` and ``cross_correlations`` are
+  ``cross_spectral_energies`` and ``auto_spectral_energies`` (`#191`_), and the ``ECC`` and ``GradientCorrelation``
+  costs are one less their correlations (`#194`_).
 - The Lucas-Kanade residuals take a linearisation (`#174`_): ``steepest_descent_images(linearisation, dW_dp)`` and
   ``steepest_descent_update(sdi, linearisation, image, template)``. ``Residual.gradient(image)`` no longer takes
   ``forward``.
@@ -330,8 +333,43 @@ model is a menpo linear model of shapes. ``AAM.instance`` and ``random_instance`
 ``Image | tuple[PointCloud, Image]``, as a ``PatchAAM`` gives a shape and its patches. mypy reads menpo's own
 types. Nothing changes when the code runs.
 
+**Iterations, costs and errors.**
+
+- An ``int`` ``max_iters`` (or ``n_iterations``) is the total over the scales, and they now add up to it (`#190`_):
+  it is split as evenly as possible, the finer scales taking the remainder. ``np.round`` split ``1`` over two
+  scales into no iterations at all and ``3`` into 2 + 2. The SDM's default ``n_iterations`` is 4 (its 3 trained
+  2 + 2 = 4 levels), so a default SDM trains as before.
+- ``LucasKanadeResult.n_iters`` subtracted the number of scales twice: a two-scale fit of 20 iterations reported
+  18 (`#190`_).
+- A Lucas-Kanade fit's costs are those of its shapes, the final one included (`#194`_). It gave one cost per
+  iteration, of the shape the iteration started from, and never costed the shape it ended at; every other
+  fitter gives one per shape. ``Residual.cost`` gives the cost of a warped image without a step. The ``ECC`` and
+  ``GradientCorrelation`` costs are one less their correlations, ``1 - rho`` (half the squared distance of the
+  normalised images) and the mean of ``1 - cos`` of the orientation differences, so that every cost is 0 for a
+  perfect match and falls as a fit converges; they were the correlations.
+- ``area_under_curve_and_failure_rate`` takes the curve over exactly ``[min_error, max_error]`` and divides the
+  area by its length (`#192`_). Its bins went past ``max_error`` when that was not a whole number of steps (0.07
+  with a step of 1e-4 ended at 0.0701), and the area was divided by ``max_error``, too small for
+  ``min_error > 0``. At the usual 0.08 with 1e-4 nothing changes.
+
+**Smaller fixes.**
+
+- ``CorrelationFilterExpertEnsemble`` keeps its experts' spectral energies as ``cross_spectral_energies``
+  (``sXY``) and ``auto_spectral_energies`` (``sXX``) (`#191`_). They were ``auto_correlations`` and
+  ``cross_correlations``, the other way round. A CLM pickled before loads them under the new names.
+- ``generate_perturbations_from_gt`` replaces the boxes of an earlier call on the same images, whose extra boxes
+  it returned too (`#193`_). The SDM and ERT fitters are not affected: they pass it copies.
+- Points and boxes go to dlib rounded, not truncated towards zero, which moved every ERT training target by half
+  a pixel on average (`#195`_). ty treats an installed dlib as untyped.
+
 Github Pull Requests
 ....................
+- `#195`_ Points and boxes go to dlib rounded, not truncated (@patricksnape)
+- `#194`_ A Lucas-Kanade fit's costs are those of its shapes; correlation costs fall to 0 (@patricksnape)
+- `#193`_ Generated training boxes replace those of an earlier call on the same images (@patricksnape)
+- `#192`_ The area under the error curve and the failure rate use the interval asked for (@patricksnape)
+- `#191`_ The correlation filter experts' spectral energies are named for what they are (@patricksnape)
+- `#190`_ A number of iterations for all the scales adds up to it; LK results count their iterations once (@patricksnape)
 - `#188`_ AAM and ATM algorithms say what they linearise with a linearisation (@patricksnape)
 - `#186`_ The unified AAM-CLM weighs its AAM term by the held-out residual variance (@patricksnape)
 - `#185`_ MAP AAM fits weigh their priors by the held-out residual variance (@patricksnape)
@@ -423,3 +461,9 @@ Github Pull Requests
 .. _#185: https://github.com/menpo/menpofit/pull/185
 .. _#186: https://github.com/menpo/menpofit/pull/186
 .. _#188: https://github.com/menpo/menpofit/pull/188
+.. _#190: https://github.com/menpo/menpofit/pull/190
+.. _#191: https://github.com/menpo/menpofit/pull/191
+.. _#192: https://github.com/menpo/menpofit/pull/192
+.. _#193: https://github.com/menpo/menpofit/pull/193
+.. _#194: https://github.com/menpo/menpofit/pull/194
+.. _#195: https://github.com/menpo/menpofit/pull/195
