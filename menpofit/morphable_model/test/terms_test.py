@@ -328,3 +328,16 @@ def test_project_out_of_a_basis_that_is_not_of_full_rank() -> None:
     x = rng.randn(30, 2)
     assert_allclose(basis.T @ P(x), 0, atol=1e-10)
     assert_allclose(P(P(x)), P(x), atol=1e-10)
+
+
+def test_project_out_of_a_float32_basis_is_accurate_even_when_ill_conditioned() -> None:
+    # well conditioned: the float32 Gram matrix is used; ill conditioned: it is formed again in double precision
+    rng = np.random.RandomState(8)
+    x = rng.randn(400, 3)
+    for scales in (np.ones(20), np.logspace(0, -3, 20)):
+        basis = (rng.randn(400, 20) * scales).astype(np.float32)
+        P = ProjectOut(basis)
+        b = basis.astype(np.float64)
+        q, _ = np.linalg.qr(b)
+        exact = x - q @ (q.T @ x)
+        assert np.abs(P(x) - exact).max() < 1e-3 * np.abs(exact).max(), scales[-1]

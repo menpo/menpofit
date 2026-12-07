@@ -154,9 +154,11 @@ class ProjectOut:
 
     :math:`P = I - U (U^T U)^{-1} U^T`: the basis need not be orthonormal, as
     a texture basis sampled at a few points is not. The small Gram matrix
-    :math:`U^T U` is factorised once (Cholesky, in double precision; a
-    least-squares solve if it is not positive definite), so a projection costs
-    two products with the basis.
+    :math:`U^T U` is factorised once (Cholesky; a least-squares solve if it is
+    not positive definite), so a projection costs two products with the
+    basis. A ``float32`` basis's Gram matrix is formed in ``float32`` (twice as
+    fast) unless the factor shows its conditioning would cost more than about
+    ``1e-4`` relative accuracy, when it is formed again in double precision.
 
     Parameters
     ----------
@@ -170,13 +172,31 @@ class ProjectOut:
                 f"Cannot project out {basis.shape[1]} components from {basis.shape[0]} values"
             )
         self.basis = basis
+        self._factor: Any = None
+        self._pinv: NDArray[Any] | None = None
+        # the Gram matrix in the basis's type (twice as fast in float32); its conditioning squares the basis's, so if
+        # the Cholesky factor's diagonal shows that would cost more than about 1e-4 relative accuracy, again in double
         gram = (basis.T @ basis).astype(np.float64)
+        factor = self._cholesky(gram)
+        if factor is not None and basis.dtype != np.float64:
+            diagonal = np.abs(np.diag(factor[0]))
+            condition = (diagonal.max() / diagonal.min()) ** 2
+            if condition * np.finfo(basis.dtype).eps > 1e-4:
+                basis64 = basis.astype(np.float64)
+                factor = self._cholesky(basis64.T @ basis64)
+        if factor is not None:
+            self._factor = factor
+        else:
+            self._pinv = np.linalg.pinv(
+                basis.astype(np.float64).T @ basis.astype(np.float64)
+            )
+
+    @staticmethod
+    def _cholesky(gram: NDArray[Any]) -> Any:
         try:
-            self._factor: Any = scipy.linalg.cho_factor(gram)
-            self._pinv = None
+            return scipy.linalg.cho_factor(gram)
         except np.linalg.LinAlgError:
-            self._factor = None
-            self._pinv = np.linalg.pinv(gram)
+            return None
 
     def __call__(self, x: NDArray[Any]) -> NDArray[Any]:
         r"""Project a vector ``(n,)`` or the columns of a matrix ``(n, m)``.
@@ -190,5 +210,6 @@ class ProjectOut:
         if self._factor is not None:
             coefficients = scipy.linalg.cho_solve(self._factor, coefficients)
         else:
+            assert self._pinv is not None
             coefficients = self._pinv @ coefficients
         return x - self.basis @ coefficients.astype(dtype)
