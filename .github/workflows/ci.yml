@@ -26,12 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --python ${{ matrix.python }} --group dev
+      - run: uv sync --python ${{ matrix.python }} --group dev --extra 3d
       - run: uv run pytest -q
       # type checking on every version we test (the numpy and scipy stubs differ between them), against menpo's
       # types, which are on master until 0.13 is released (--no-config: the uv override of this project would put
       # the PyPI release back)
-      - run: uv pip install --no-config --reinstall --no-deps "menpo @ git+https://github.com/menpo/menpo@master"
+      - run: uv pip install --no-config --reinstall --no-deps "menpo @ git+https://github.com/menpo/menpo@master" "menpo3d @ git+https://github.com/menpo/menpo3d@master"
       - run: uv run --no-sync mypy
       # ty would otherwise take the version from requires-python (3.11) whatever this job runs
       - run: uv run --no-sync ty check --error-on-warning --python-version ${{ matrix.python }}

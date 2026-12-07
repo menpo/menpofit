@@ -21,6 +21,7 @@ Deformable Models
    menpofit/unified_aam_clm/index
    menpofit/dlib/index
    menpofit/lk/index
+   menpofit/morphable_model/index
    menpofit/sdm/index
 
 Internal API
