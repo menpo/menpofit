@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
 import numpy as np
 from menpo.feature import gradient
@@ -9,6 +9,8 @@ from menpo.image.masked import MaskedImage
 if TYPE_CHECKING:
     from menpo.image.base import Image
     from numpy.typing import NDArray
+
+F = TypeVar("F")
 
 
 def template_frame_gradient(image: Image) -> MaskedImage:
@@ -91,6 +93,28 @@ class Linearisation(object):
         """
         return self.warped(), dW_dp
 
+    def features(self, image: Image, compute: Callable[[Image], F]) -> F:
+        r"""
+        A residual's features of one of the two images it compares:
+        ``compute(image)``, or a copy of it this linearisation kept, for an
+        image that does not change between iterations.
+
+        Parameters
+        ----------
+        image : `menpo.image.MaskedImage`
+            The warped image or the template.
+        compute : `callable`
+            The residual's features of an image. The same function must give
+            the same features of the same image, and the residual must not
+            change what it returns.
+
+        Returns
+        -------
+        features
+            ``compute(image)``.
+        """
+        return compute(image)
+
     def order(self, image: Image, template: Image) -> tuple[Image, Image]:
         r"""
         The warped image and the template as ``(linearised, reference)``.
@@ -122,9 +146,20 @@ class LinearisedTemplate(Linearisation):
 
     def __init__(self, template: Image) -> None:
         self.template = template
+        # the residuals' features of the template, which does not change: by feature function
+        self._template_features: dict[Any, Any] = {}
 
     def warped(self) -> Image:
         return self.template
+
+    def features(self, image: Image, compute: Callable[[Image], F]) -> F:
+        if image is not self.template:
+            return compute(image)
+        # (a bound method is a new object on every access: key on its function)
+        key = getattr(compute, "__func__", compute)
+        if key not in self._template_features:
+            self._template_features[key] = compute(image)
+        return self._template_features[key]
 
     def order(self, image: Image, template: Image) -> tuple[Image, Image]:
         return template, image

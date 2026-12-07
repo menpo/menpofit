@@ -644,11 +644,15 @@ class ECC(Residual):
         # e = lin - lambda ref for the linearised image lin and the other, ref:
         # dp = -H^-1 G^T e maximises their linearised correlation
         linearised, reference = linearisation.order(image, template)
-        lin = self._normalise_images(linearised).as_vector()
-        ref = self._normalise_images(reference).as_vector()
+        lin = linearisation.features(linearised, self._normalised_vector)
+        ref = linearisation.features(reference, self._normalised_vector)
         self._normalised: tuple[NDArray[Any], NDArray[Any]] = (lin, ref)
         self._error_img = self._linearised_error(sdi, lin, ref)
         return sdi.T.dot(self._error_img)
+
+    def _normalised_vector(self, image: Image) -> NDArray[Any]:
+        # the zero-mean, unit-norm image as a vector
+        return self._normalise_images(image).as_vector()
 
     def _linearised_error(
         self, sdi: NDArray[Any], lin: NDArray[Any], ref: NDArray[Any]
@@ -705,6 +709,10 @@ class GradientImages(Residual):
         Efficient Parametric Face Alignment", IEEE Proceedings of International
         Conference on Computer Vision (ICCV), pp. 1847-1854, November 2011.
     """
+
+    def _features(self, image: Image) -> Image:
+        # the regularised gradient of an image in the template frame
+        return self._regularise_gradients(self.gradient(image))
 
     def _regularise_gradients(self, grad: Image) -> Image:
         pixels = grad.pixels
@@ -843,8 +851,8 @@ class GradientImages(Residual):
         """
         # compute the regularised gradients of the image and the template
         linearised, reference = linearisation.order(image, template)
-        IWxp_grad = self._regularise_gradients(self.gradient(linearised))
-        template_grad = self._regularise_gradients(self.gradient(reference))
+        IWxp_grad = linearisation.features(linearised, self._features)
+        template_grad = linearisation.features(reference, self._features)
 
         # compute vectorized error_image
         # error_img: (dims x ch x pixels)
@@ -1051,8 +1059,10 @@ class GradientCorrelation(Residual):
         # compute IGOs of the image and the template
         # cos_phi, sin_phi:  ch x pixels
         linearised, reference = linearisation.order(image, template)
-        IWxp_cos_phi, IWxp_sin_phi = self._orientations(linearised)
-        cos_phi, sin_phi = self._orientations(reference)
+        IWxp_cos_phi, IWxp_sin_phi = linearisation.features(
+            linearised, self._orientations
+        )
+        cos_phi, sin_phi = linearisation.features(reference, self._orientations)
 
         # compute error image: sin(phi_image - phi_template)
         # error_img:  (ch x h x w)

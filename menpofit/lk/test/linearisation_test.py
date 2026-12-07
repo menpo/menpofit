@@ -74,3 +74,54 @@ def test_the_forward_additive_algorithm_linearises_the_image_in_its_frame():
     expected = np.einsum("jk,k...p->j...p", np.linalg.inv(A), dW_dp)
     assert_allclose(dx_dp, expected, atol=1e-12)
     assert linearisation.order(warped, template) == (warped, template)
+
+
+def test_the_template_features_are_computed_once():
+    # the template does not change between the inverse algorithm's iterations
+    image, template, transform = scene()
+    warped = image.warp_to_mask(template.mask, transform, warp_landmarks=False)
+    calls = []
+
+    def compute(im):
+        calls.append(im)
+        return im.as_vector() * 2
+
+    linearisation = LinearisedTemplate(template)
+    first = linearisation.features(template, compute)
+    assert linearisation.features(template, compute) is first
+    linearisation.features(warped, compute)
+    linearisation.features(warped, compute)
+    assert [c is template for c in calls] == [True, False, False]
+    # the other linearisations compute every time
+    other = LinearisedWarpedImage(warped)
+    other.features(template, compute)
+    other.features(template, compute)
+    assert len(calls) == 5
+
+
+class UncachedTemplate(LinearisedTemplate):
+    # the template linearised without keeping its features
+    def features(self, image, compute):
+        return compute(image)
+
+
+def test_an_inverse_fit_with_the_cache_takes_the_same_steps():
+    from menpofit.lk import GradientCorrelation, GradientImages, InverseCompositional
+
+    image, template, transform = scene()
+    start = Affine(np.array([[1.0, 0.02, 1.5], [-0.01, 1.0, -1.0], [0, 0, 1]])).apply(
+        transform.target
+    )
+    for residual in (GradientImages, GradientCorrelation):
+        runs = []
+        for cache in (True, False):
+            t = DifferentiableAlignmentAffine(transform.source, transform.source)
+            algorithm = InverseCompositional(template, t, residual())
+            if not cache:
+                algorithm._linearisation = UncachedTemplate(template)
+            runs.append(
+                np.array(
+                    algorithm.run(image, start, max_iters=5).homogeneous_parameters
+                )
+            )
+        assert_allclose(runs[0], runs[1], rtol=0, atol=1e-12)
