@@ -354,6 +354,13 @@ types. Nothing changes when the code runs.
 
 **Smaller fixes.**
 
+- The reference shape of every model (its frame, and the shape a fitter starts from in a bounding box) is the
+  Procrustes mean of the training shapes (`#196`_). It was their plain mean in their images' frames, which weighs
+  each face by its size there. ``align_shapes``, which the shape models use too, gives the shapes in their mean
+  orientation and with their mean at their mean size: Procrustes aligned them to the first shape, so each scale's
+  shape model mean was turned from the model's frame by that shape's tilt (4.2 degrees for LFPW in one order), and
+  the compositional algorithms moved the frame's vertices by the model's Jacobian at its mean. Now they coincide, and
+  an incremented shape model has the mean of one trained at once. On LFPW, AAM fits do not change measurably.
 - ``CorrelationFilterExpertEnsemble`` keeps its experts' spectral energies as ``cross_spectral_energies``
   (``sXY``) and ``auto_spectral_energies`` (``sXX``) (`#191`_). They were ``auto_correlations`` and
   ``cross_correlations``, the other way round. A CLM pickled before loads them under the new names.
@@ -364,6 +371,7 @@ types. Nothing changes when the code runs.
 
 Github Pull Requests
 ....................
+- `#196`_ The reference shape is the Procrustes mean of the training shapes (@patricksnape)
 - `#195`_ Points and boxes go to dlib rounded, not truncated (@patricksnape)
 - `#194`_ A Lucas-Kanade fit's costs are those of its shapes; correlation costs fall to 0 (@patricksnape)
 - `#193`_ Generated training boxes replace those of an earlier call on the same images (@patricksnape)
@@ -467,3 +475,4 @@ Github Pull Requests
 .. _#193: https://github.com/menpo/menpofit/pull/193
 .. _#194: https://github.com/menpo/menpofit/pull/194
 .. _#195: https://github.com/menpo/menpofit/pull/195
+.. _#196: https://github.com/menpo/menpofit/pull/196
