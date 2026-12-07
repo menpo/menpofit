@@ -181,7 +181,7 @@ def test_a_model_with_a_diagonal_fits_at_its_scale_and_answers_in_the_image(
     )
     # in the original image: the given focal length, and landmarks on the image's
     assert result.final_camera.projection_transform.focal_length == pytest.approx(f)
-    assert result.image.shape == problem["image"].shape
+    assert result.image is not None and result.image.shape == problem["image"].shape
     assert (
         np.linalg.norm(
             result.final_shape.points - problem["landmarks"].points, axis=1
