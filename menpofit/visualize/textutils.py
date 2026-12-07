@@ -292,7 +292,5 @@ def statistics_table(
             ascending=ascending,
         )
 
-    # Set precision
-    pn.set_option("precision", precision)
-
-    return tab
+    # the values to the number of decimals asked for (whatever prints the table)
+    return tab.round(precision)

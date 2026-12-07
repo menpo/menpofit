@@ -368,9 +368,13 @@ types. Nothing changes when the code runs.
   it returned too (`#193`_). The SDM and ERT fitters are not affected: they pass it copies.
 - Points and boxes go to dlib rounded, not truncated towards zero, which moved every ERT training target by half
   a pixel on average (`#195`_). ty treats an installed dlib as untyped.
+- ``statistics_table`` works again, and rounds its values to ``precision`` decimals (`#202`_). It set pandas'
+  ``precision`` option, which every pandas since 1.3 rejects as ambiguous (so it always raised), and which would have
+  changed how every other table printed.
 
 Github Pull Requests
 ....................
+- `#202`_ ``statistics_table`` rounds its values instead of setting a pandas option (@patricksnape)
 - `#196`_ The reference shape is the Procrustes mean of the training shapes (@patricksnape)
 - `#195`_ Points and boxes go to dlib rounded, not truncated (@patricksnape)
 - `#194`_ A Lucas-Kanade fit's costs are those of its shapes; correlation costs fall to 0 (@patricksnape)
@@ -475,4 +479,5 @@ Github Pull Requests
 .. _#193: https://github.com/menpo/menpofit/pull/193
 .. _#194: https://github.com/menpo/menpofit/pull/194
 .. _#195: https://github.com/menpo/menpofit/pull/195
+.. _#202: https://github.com/menpo/menpofit/pull/202
 .. _#196: https://github.com/menpo/menpofit/pull/196
