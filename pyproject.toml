@@ -21,7 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 dlib = ["dlib"]      # menpofit.dlib (DlibERT and the dlib wrapper)
 fft = ["pyfftw"]     # faster FFTs in menpofit.math
-3d = ["menpo3d>=0.11.0rc1"]  # menpofit.morphable_model (cameras, rasterisers, model classes)
+3d = ["menpo3d[opencv]>=0.11.0rc1"]  # menpofit.morphable_model (cameras, rasterisers, model classes; OpenCV for PnP)
 
 [project.urls]
 Homepage = "https://menpo.github.io"
