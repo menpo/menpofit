@@ -76,6 +76,7 @@ jobs:
         run: |
           uv venv --python 3.13 .venv-docs
           uv pip install --python .venv-docs -r docs/requirements.txt .
+          uv pip install --python .venv-docs --no-deps "menpo3d>=0.11.0rc1"
       - name: Build the docs
         run: .venv-docs/bin/python -m sphinx -b html -j auto docs/source docs/_build 2>&1 | tee docs-build.log
       - name: Autodoc must be able to import everything, and every diagram must render
