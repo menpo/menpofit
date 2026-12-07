@@ -6,7 +6,12 @@ from scipy.linalg import lu_factor, lu_solve, norm
 import numpy as np
 from menpo.feature import gradient
 
-from .linearisation import LinearisedImage, LinearisedTemplate, LinearisedWarpedImage
+from .linearisation import (
+    Linearisation,
+    LinearisedImage,
+    LinearisedTemplate,
+    LinearisedWarpedImage,
+)
 from .result import LucasKanadeAlgorithmResult
 
 if TYPE_CHECKING:
@@ -59,6 +64,18 @@ class LucasKanade(object):
         self.transform = transform
         self.residual = residual
         self.eps = eps
+
+    def _final_cost(
+        self, image: Image, linearisation: Linearisation | None = None
+    ) -> float:
+        # the cost of the warp the fit ended at, which no iteration compared; the costs are symmetric in the two
+        # images, so the forward algorithms take the warped image's linearisation
+        IWxp = image.warp_to_mask(
+            self.template.mask, self.transform, warp_landmarks=False
+        )
+        if linearisation is None:
+            linearisation = LinearisedWarpedImage(IWxp)
+        return self.residual.cost(linearisation, IWxp, self.template)
 
     def warped_images(
         self, image: Image, shapes: list[PointCloud]
@@ -178,6 +195,10 @@ class ForwardAdditive(LucasKanade):
                 filtered_J, linearisation, IWxp, self.template
             )
 
+            # the cost of the shape this iteration started from
+            if costs is not None:
+                costs.append(self.residual.cost_closure())
+
             # compute gradient descent parameter updates
             dp: NDArray[np.float64] = -np.real(np.linalg.solve(H, sd_dp))
 
@@ -186,15 +207,15 @@ class ForwardAdditive(LucasKanade):
             p_list.append(self.transform.as_vector())
             shapes.append(self.transform.target)
 
-            # update costs
-            if costs is not None:
-                costs.append(self.residual.cost_closure())
-
             # test convergence
             eps = np.abs(norm(dp))
 
             # increase iteration counter
             k += 1
+
+        # and of the shape the fit ended at
+        if costs is not None:
+            costs.append(self._final_cost(image))
 
         # return algorithm result
         return LucasKanadeAlgorithmResult(
@@ -327,6 +348,10 @@ class ForwardCompositional(LucasKanade):
                 filtered_J, linearisation, IWxp, self.template
             )
 
+            # the cost of the shape this iteration started from
+            if costs is not None:
+                costs.append(self.residual.cost_closure())
+
             # compute gradient descent parameter updates
             dp: NDArray[np.float64] = -np.real(np.linalg.solve(H, sd_dp))
 
@@ -335,15 +360,15 @@ class ForwardCompositional(LucasKanade):
             p_list.append(self.transform.as_vector())
             shapes.append(self.transform.target)
 
-            # update cost
-            if costs is not None:
-                costs.append(self.residual.cost_closure())
-
             # test convergence
             eps = np.abs(norm(dp))
 
             # increase iteration counter
             k += 1
+
+        # and of the shape the fit ended at
+        if costs is not None:
+            costs.append(self._final_cost(image))
 
         # return algorithm result
         return LucasKanadeAlgorithmResult(
@@ -473,6 +498,10 @@ class InverseCompositional(LucasKanade):
                 self.filtered_J, self._linearisation, IWxp, self.template
             )
 
+            # the cost of the shape this iteration started from
+            if costs is not None:
+                costs.append(self.residual.cost_closure())
+
             # compute gradient descent parameter updates
             dp: NDArray[np.float64] = -np.real(lu_solve(self._H_factor, sd_dp))
 
@@ -482,15 +511,15 @@ class InverseCompositional(LucasKanade):
             p_list.append(self.transform.as_vector())
             shapes.append(self.transform.target)
 
-            # update cost
-            if costs is not None:
-                costs.append(self.residual.cost_closure())
-
             # test convergence
             eps = np.abs(norm(dp))
 
             # increase iteration counter
             k += 1
+
+        # and of the shape the fit ended at
+        if costs is not None:
+            costs.append(self._final_cost(image, self._linearisation))
 
         # return algorithm result
         return LucasKanadeAlgorithmResult(
