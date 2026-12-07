@@ -62,4 +62,48 @@ def test_the_last_cost_is_the_one_the_next_iteration_would_start_from(
     fitter, image, start = _fitter(residual, algorithm, (1.0,))
     short = fitter.fit_from_shape(image, start, max_iters=3, return_costs=True)
     longer = fitter.fit_from_shape(image, start, max_iters=4, return_costs=True)
-    np.testing.assert_allclose(short.costs, longer.costs[:4], rtol=1e-10)
+    np.testing.assert_allclose(short.costs, longer.costs[:4], rtol=1e-10, atol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "residual", [SSD, FourierSSD, ECC, GradientImages, GradientCorrelation]
+)
+def test_every_cost_falls_as_a_fit_converges(residual):
+    # the correlation residuals report one less the correlation, so every cost is 0 for a perfect match
+    fitter, image, start = _fitter(residual, InverseCompositional, (1.0,))
+    costs = np.real(
+        fitter.fit_from_shape(image, start, max_iters=8, return_costs=True).costs
+    )
+    assert costs[-1] < 0.05 * costs[0]
+    assert np.all(costs >= -1e-12)
+
+
+def test_the_correlation_costs_are_one_less_the_correlations():
+    from menpofit.lk import LinearisedWarpedImage
+
+    image, template, source, gt = _scene(size=40)
+    rng = np.random.RandomState(1)
+    other = template.copy()
+    other.pixels = other.pixels + rng.randn(*other.pixels.shape) * 0.3
+    linearisation = LinearisedWarpedImage(other)
+    # ECC: half the squared distance of the zero-mean, unit-norm images
+    w, t = other.as_vector(), template.as_vector()
+    w, t = w - w.mean(), t - t.mean()
+    w, t = w / np.linalg.norm(w), t / np.linalg.norm(t)
+    assert ECC().cost(linearisation, other, template) == pytest.approx(
+        0.5 * np.sum((w - t) ** 2), rel=1e-10
+    )
+    assert ECC().cost(
+        LinearisedWarpedImage(template), template, template
+    ) == pytest.approx(0, abs=1e-12)
+    # GradientCorrelation: the mean of 1 - cos of the orientation differences
+    residual = GradientCorrelation()
+    cost = residual.cost(linearisation, other, template)
+    cos_a, sin_a = residual._orientations(other)
+    cos_b, sin_b = residual._orientations(template)
+    assert cost == pytest.approx(
+        np.mean(1 - (cos_a * cos_b + sin_a * sin_b)), rel=1e-10
+    )
+    assert residual.cost(
+        LinearisedWarpedImage(template), template, template
+    ) == pytest.approx(0, abs=1e-12)
