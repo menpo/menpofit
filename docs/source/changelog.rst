@@ -163,8 +163,208 @@ of 300 images, 40 test images, 20 iterations) the mean error of ``WibergInverseC
 to 0.0304, ``SimultaneousInverseCompositional`` from 0.0321 to 0.0272 and ``ProjectOutInverseCompositional`` from
 0.0797 to 0.0492 (the old MAP gave 7.2 for Wiberg and 5.9 for project-out).
 
+**Fitting results change.** An audit of the maths found the fixes below. Most of them change what is trained or
+fitted; what each does to the fits is measured below. The API changes they bring:
+
+- ``OptimalLinearRegression``, ``NonParametricOptimalRegression`` and ``ParametricShapeOptimalRegression`` are
+  removed (`#166`_): their predictions were always PCR's. Use the PCR classes.
+- ``alpha2`` of ``IIRLRegression`` and of every Gauss-Newton SDM and AAM algorithm defaults to ``1e-4``, not 0
+  (`#170`_).
+- An SDM or supervised descent AAM ``increment`` raises ``NotImplementedError`` (`#168`_). It never worked.
+- ``imosse`` and ``imccf`` lose ``n_ab``, and ``IncrementalCorrelationFilterThinWrapper.increment`` loses ``n_x``
+  (`#177`_). ``mccf`` and ``imccf`` return ``sXX`` as a dense ``(k, k, h, w)`` array, not a sparse matrix (`#183`_):
+  a CLM pickled before still fits, but cannot be incremented.
+- ``UnifiedAlgorithm`` and its subclasses no longer take ``response_covariance`` (`#182`_).
+- The Lucas-Kanade residuals take a linearisation (`#174`_): ``steepest_descent_images(linearisation, dW_dp)`` and
+  ``steepest_descent_update(sdi, linearisation, image, template)``. ``Residual.gradient(image)`` no longer takes
+  ``forward``.
+
+**Compositional algorithms compose** (`#162`_, `#163`_, `#164`_). No ``*Compositional`` AAM or ATM algorithm
+composed its warp: they all updated the parameters additively, ``p ± dp``, and the composition code that existed was
+broken. Now:
+
+- A model-driven warp composes to first order, as Matthews and Baker do. The template's vertices move by the shape
+  model's Jacobian at rest times the increment. That displacement is carried into the image through the warp's
+  spatial Jacobian, and the shape model is fitted to the moved vertices. Inverse composition uses the negated
+  increment. ``Jp()`` is the composition's first order change of the parameters, and MAP inference puts its prior on
+  the parameters after the update, ``p + K dp``.
+- Patch AAMs move their landmarks by the increment and refit the shape model. Linear AAMs have no warp to compose,
+  and stay additive.
+- The Jacobians this needs were wrong. ``GlobalPDM.d_dp`` (and ``OrthoPDM``'s) away from the rest shape was 69% off
+  finite differences: it multiplied by column sums, and took the global transform's derivative at the mean, not at
+  the current shape. ``DifferentiablePiecewiseAffine.d_dx`` returned the identity; it is now each triangle's linear
+  map, and at a vertex the mean over its triangles. ``DifferentiableThinPlateSplines.d_dx`` had the kernel's axes
+  swapped, so it ran only with as many points as control points and came back transposed. All three now match
+  finite differences.
+- On 40 LFPW test images no algorithm is significantly worse. The forward algorithms gain most from poor starts,
+  because the additive update applied the increment as if the face were at the mean pose. From a 25 degree, x1.15
+  start, the forward compositional algorithms of a holistic AAM go from 0.189 to 0.173 (mean normalised error), and
+  project-out inverse compositional from the normal start goes from 0.145 to 0.097. Each iteration costs about
+  0.35 ms more.
+
+Each compositional AAM and ATM algorithm now has a ``linearisation`` (`#188`_): a ``LinearisedWarpedImage``
+(forward) or ``LinearisedTemplate`` (inverse), in ``menpofit.aam.algorithm.linearisation``, as the Lucas-Kanade
+residuals have. The algorithm families take their Jacobian, their warp update and ``K`` from it, so a forward and an
+inverse algorithm differ only in their linearisation and what the inverse one precomputes. The fits are the same.
+The AAM API page draws how the classes fit together.
+
+**MAP inference weighs its priors by the held-out residual** (`#185`_, `#186`_). The MAP cost is
+``|r|^2 + s^2 p^T L_s^-1 p + s^2 c^T L_a^-1 c``, so the priors' weight ``s^2`` is the residual variance of the image
+being fitted. It was ``appearance_model.noise_variance() / shape_model.noise_variance()``. The division has no
+basis: it is in the units of the shape's coordinates. With menpo 0.13's Tipping-Bishop ``noise_variance()``, which
+is the training images' residual, the priors almost vanished and MAP fits got up to twice as bad.
+
+- An AAM now records each scale's held-out appearance residual (``aam.appearance_residuals``, a
+  ``HeldOutResidual``) from 5-fold cross-validation of its PCA. The fitter's weight is its variance, tempered for the
+  correlation of the pixels: ``sigma^2 n / d_eff``, with ``d_eff`` the participation ratio of the residual
+  covariance. ``HeldOutResidual.tempered_variance`` gives it for any number of components and sampling.
+  ``prior_weight=`` overrides it.
+- On 40 LFPW test images, MAP fits with this weight are significantly better than with the old one from normal
+  starts, for every algorithm: holistic simultaneous IC goes from 0.0277 to 0.0252, and holistic project-out IC
+  from 0.0672 to 0.0561, for example. From poor starts none is significantly worse; ``prior_weight`` can make the
+  prior stronger there. Training takes 0.2 to 0.5 s more.
+- The unified AAM-CLM weighs its AAM term against the CLM term by the same tempered variance. Project-out goes from
+  0.0396 to 0.0314 from the normal start, but from a 25 degree start it is worse (0.108 to 0.122): the old balance
+  between the terms was an accident of the old ``noise_variance()``. A larger ``a`` restores it there (its docs now
+  say so).
+- An AAM from an older menpofit, or trained on fewer than 4 images, has no held-out residual. The fitter warns and
+  uses ``noise_variance()``.
+
+**menpo 0.13.0rc4** (`#158`_). ``DifferentiableThinPlateSplines.d_dl`` uses a pseudo-inverse of the spline's system,
+as menpo now solves the spline exactly. ``OrthoPDM(..., max_n_components=k)`` orthonormalises every component and
+then keeps the leading ``k``, because menpo re-diagonalises a model orthonormalised against another. AAMs and the
+other models built with ``max_shape_components`` change; with the default, nothing changes.
+
+**The initialisation noise is what its docs say** (`#156`_). ``noisy_alignment_similarity_transform``, which
+``noisy_shape_from_bounding_box``, ``noisy_shape_from_shape`` and the training perturbations of the SDM, supervised
+descent AAM and ERT cascades use, had two bugs:
+
+- The "uniform" scale noise was Gaussian: at the default 0.05 it ranged from -21% to +17%. It is now
+  ``1 + U(-2.5%, +2.5%)``.
+- The noise acted on the source before the alignment. A rotation moved the shape's centre by about 236 px on a
+  1100 px face, and the translation was scaled by the alignment. It is now applied about the target.
+
+The default initialisation from the ground-truth box of 100 LFPW test images goes from 0.138 to 0.102 mean error.
+Cascades trained with these perturbations change too.
+
+**Lucas-Kanade image alignment** (``menpofit.lk``):
+
+- ``GradientImages`` and ``GradientCorrelation`` worked only with ``InverseCompositional`` (`#174`_). Forward
+  compositional compared the warped image with itself and stopped after one iteration. Forward additive never used
+  the template: it gave the same result with a template of noise. Both now compare the warped image with the
+  template, and forward additive is linearised in the template frame, so for affine warps it takes forward
+  compositional's steps. From 4 starts on takeo, affine forward additive with ``GradientImages`` goes from 4.74 px to
+  0.000.
+- Their derivatives assumed a symmetric Hessian, which their normalised gradient fields do not have (the crossed
+  derivatives differ by 62%) (`#176`_). Against finite differences their steepest descent images are 0.15 and 0.16
+  off instead of 0.23 and 0.35, and inverse compositional fits end closer: 1.67 to 1.42 px (``GradientImages``) and
+  1.33 to 1.19 px (``GradientCorrelation``) from 8 starts at 5.3 px.
+- ``ECC`` takes the exact steps of Evangelidis and Psarakis (`#173`_). The forward algorithms took the inverse
+  form of the step, which in 150 of 200 random cases made the correlation worse. Inverse compositional used the
+  forward ``lambda``. Forward additive normalised its gradient by the whole image, not the warped region. From 3 px,
+  forward additive goes from 42-260 px (or a singular Hessian) to 1e-3 px, and forward compositional from 0.02-0.24
+  px to 1e-3 px.
+- ``SSD`` and ``FourierSSD`` with a kernel computed their cost with the kernel broadcast against the channels
+  (`#172`_): a ``ValueError`` for a non-square template, a wrong value for a square one. It is the real quadratic
+  form. The fits did not change: the cost is only computed for ``return_costs=True``.
+- ``fft_convolve2d`` and ``fft_convolve2d_sum`` padded one sample too little for a linear convolution, so the outer
+  ring of ``'same'`` wrapped around (`#171`_). ``'valid'`` had the wrong shape, and ``fft_filter=True`` with
+  ``'same'`` or ``'valid'`` raised ``UnboundLocalError``. All modes now match ``scipy.signal.fftconvolve`` to 1e-14,
+  and ``filter_shape=`` gives the shape of a frequency-domain filter.
+- Each algorithm makes a linearisation, which tells the residual what it linearises (`#174`_):
+  ``LinearisedTemplate`` (inverse compositional), ``LinearisedWarpedImage`` (forward compositional) and
+  ``LinearisedImage`` (forward additive). The residuals no longer branch on a ``forward=`` tuple, and every
+  algorithm takes the step ``-H^-1 J^T e``. The API page draws how the classes fit together. The fits are the same
+  to 2e-16.
+- Faster, with the same steps. Inverse compositional keeps the template's features (`#174`_):
+  ``GradientImages`` and ``GradientCorrelation`` take 15-36% less time per iteration. Forward additive warps the
+  image once and takes its gradient once per fit, not every iteration: 11-22% faster. The forward algorithms form
+  their steepest descent images with one ``einsum``: 5-13% faster, with 36-39% less peak memory for 16 channels.
+  The fixed Hessians are factorised once, and ECC's is applied by a Cholesky solve, not an explicit inverse
+  (`#175`_).
+
+**Regression and supervised descent:**
+
+- ``IRLRegression`` with a bias centres its data and no longer penalises the intercept (`#165`_). Shifting the
+  features by 100 changed its predictions by 2.9, and float32 weights were 2% off; now 3e-7. Every Newton SDM and
+  supervised descent AAM changes. On held-out images, some variants improve and some get worse, by up to 0.0036.
+- ``IIRLRegression`` (the Gauss-Newton regression) silently dropped its bias, and its ``increment`` gave weights of
+  the wrong shape (`#169`_). It now models the bias, takes its pseudo-inverse from the SVD of ``J``, and can be
+  incremented. Its ``alpha2`` defaults to ``1e-4`` (`#170`_): with 0, ``J``'s round-off singular values made the
+  Gauss-Newton SDMs diverge (a held-out error of 289 for ``NonParametricGaussNewton``, now 0.133).
+- ``PCRRegression``'s ``variance`` thresholded the sum of the singular values, not of their squares, and dropped
+  the component that crosses the threshold: a small ``variance`` kept none (`#166`_). It now keeps the components
+  that explain that fraction of the variance about the mean. Held-out error of the PCR SDMs: 0.138 to 0.119
+  (non-parametric) and 0.139 to 0.123 (parametric shape).
+- ``OPPRegression(whiten=True)`` trained on ``X Sigma^-1`` and predicted on unwhitened features (`#167`_). It now
+  whitens in both.
+
+**CLM and correlation filters:**
+
+- ``imosse`` and ``imccf`` averaged the old and new spectral energies, which rescaled them against the regulariser,
+  and the expert ensemble's increment double counted the images (`#177`_). The energies are summed, with the
+  forgetting factor on the old ones, so incrementing equals training at once (1e-12; it was 12-38% off).
+- The filters' lag zero was one index late unless the extended size was even and the filter odd: every even patch
+  shape with the default context (`#178`_). An 8 x 8 expert peaked at (5, 5) instead of (4, 4).
+- The experts' FFT grid was one sample short for odd patches, so the outer ring of every response map wrapped
+  around, by up to 17 on random patches (`#179`_). The response maps now equal scipy's convolution.
+- ``mccf`` solves its system as one batch of ``k x k`` systems per frequency, not one sparse block-diagonal system
+  (`#183`_): 70 s to 1.2 s for 20 patches of 36 channels, and CLM training on 80 images 13 s to 3 s, with the same
+  filters.
+
+**APS** (`#180`_). The Gauss-Newton algorithms used ``w U^T Q_d U p`` as the gradient of the deformation prior,
+which is right only if ``U p`` is the shape's offset from the deformation model's mean. Without Procrustes the
+prior's minimum was a shape collapsed to a point. The gradient is now ``w U^T Q_d (s - s_d)``, in the deformation
+model's frame, and the reported cost is the one optimised.
+
+**Unified AAM-CLM** (`#181`_, `#182`_). Project-out solved with ``H_aam + H_clm``, ignoring ``a``, so both
+algorithms now take their step from one cost, ``a/sigma^2 |P e_aam|^2 + (1 - a)/rho^2 |e_clm|^2`` (plus the prior),
+which is also the cost they report. The mean-shift kernel's covariance was ``response_covariance / rho^2``, in
+mismatched units; it is ``rho^2 I``, the landmark noise the CLM term assumes. The model now passes its
+``response_covariance`` to its experts, which used their own default. On 20 LFPW test images (initial error 0.129):
+project-out 0.159 to 0.111, with the prior 0.129 to 0.109, alternating with the prior 0.136 to 0.109.
+
+**Types** (`#147`_, `#148`_, `#149`_, `#151`_, `#152`_). The shape and appearance models are typed by their
+instances (a PDM's model is a ``PCAModel[PointCloud]``), following menpo 0.13's generic models. The similarity
+model is a menpo linear model of shapes. ``AAM.instance`` and ``random_instance`` are typed
+``Image | tuple[PointCloud, Image]``, as a ``PatchAAM`` gives a shape and its patches. mypy reads menpo's own
+types. Nothing changes when the code runs.
+
 Github Pull Requests
 ....................
+- `#188`_ AAM and ATM algorithms say what they linearise with a linearisation (@patricksnape)
+- `#186`_ The unified AAM-CLM weighs its AAM term by the held-out residual variance (@patricksnape)
+- `#185`_ MAP AAM fits weigh their priors by the held-out residual variance (@patricksnape)
+- `#183`_ Solve the MCCF per frequency as a batch of k x k systems (@patricksnape)
+- `#182`_ Unified AAM-CLM: mean-shift kernel from the landmark noise, experts from response_covariance (@patricksnape)
+- `#181`_ Take the unified AAM-CLM step from one weighted cost (@patricksnape)
+- `#180`_ Use the true deformation prior gradient in APS Gauss-Newton (@patricksnape)
+- `#179`_ Pad CLM correlation filters to the full linear convolution size (@patricksnape)
+- `#178`_ Centre correlation filters on the lag the experts convolve with (@patricksnape)
+- `#177`_ Increment correlation filters by adding spectral energies (@patricksnape)
+- `#176`_ Gradient residuals differentiate their features without symmetrising (@patricksnape)
+- `#175`_ Factor the fixed Hessians once and form steepest descent images with einsum (@patricksnape)
+- `#174`_ Gradient residuals compare the warped image with the template; linearisations (@patricksnape)
+- `#173`_ ECC takes the exact steps of Evangelidis and Psarakis (@patricksnape)
+- `#172`_ SSD and FourierSSD filter the cost with the kernel on the right axes (@patricksnape)
+- `#171`_ FFT convolution uses a grid large enough for a linear convolution (@patricksnape)
+- `#170`_ The Gauss-Newton regressions default to alpha2 = 1e-4 (@patricksnape)
+- `#169`_ IIRLRegression models its bias and can be incremented (@patricksnape)
+- `#168`_ A supervised descent cascade says plainly that it cannot be incremented (@patricksnape)
+- `#167`_ OPPRegression whitens its features in training and prediction alike (@patricksnape)
+- `#166`_ PCR keeps the components that explain the variance about the mean (@patricksnape)
+- `#165`_ IRLRegression centres its data and leaves the bias unpenalised (@patricksnape)
+- `#164`_ Compositional algorithms compose their warps (@patricksnape)
+- `#163`_ The piecewise affine warp's spatial Jacobian is its own (@patricksnape)
+- `#162`_ The global shape model's Jacobian is its derivative at the current shape (@patricksnape)
+- `#158`_ Work with menpo 0.13.0rc4 (@patricksnape)
+- `#156`_ The initialisation noise is what its docs say (@patricksnape)
+- `#152`_ The differentiable transforms need no ignore for pseudoinverse (@patricksnape)
+- `#151`_ mypy reads menpo's own types (@patricksnape)
+- `#149`_ Type the shape and appearance models by their instances (@patricksnape)
+- `#148`_ The similarity model is a linear model of shapes (@patricksnape)
+- `#147`_ Resolve every import of a menpo package in the type check (@patricksnape)
+- `#146`_ Require Python 3.11; check types with ty and on every tested Python (@patricksnape)
 - `#155`_ Faster patch AAM fitting, with the same results (@patricksnape)
 - `#154`_ Fix MAP inference of the Lucas-Kanade AAM and ATM fitters (@patricksnape)
 - `#153`_ Faster Lucas-Kanade AAM fitting, with the same results (@patricksnape)
@@ -190,3 +390,36 @@ Github Pull Requests
 .. _#153: https://github.com/menpo/menpofit/pull/153
 .. _#154: https://github.com/menpo/menpofit/pull/154
 .. _#155: https://github.com/menpo/menpofit/pull/155
+.. _#146: https://github.com/menpo/menpofit/pull/146
+.. _#147: https://github.com/menpo/menpofit/pull/147
+.. _#148: https://github.com/menpo/menpofit/pull/148
+.. _#149: https://github.com/menpo/menpofit/pull/149
+.. _#151: https://github.com/menpo/menpofit/pull/151
+.. _#152: https://github.com/menpo/menpofit/pull/152
+.. _#156: https://github.com/menpo/menpofit/pull/156
+.. _#158: https://github.com/menpo/menpofit/pull/158
+.. _#162: https://github.com/menpo/menpofit/pull/162
+.. _#163: https://github.com/menpo/menpofit/pull/163
+.. _#164: https://github.com/menpo/menpofit/pull/164
+.. _#165: https://github.com/menpo/menpofit/pull/165
+.. _#166: https://github.com/menpo/menpofit/pull/166
+.. _#167: https://github.com/menpo/menpofit/pull/167
+.. _#168: https://github.com/menpo/menpofit/pull/168
+.. _#169: https://github.com/menpo/menpofit/pull/169
+.. _#170: https://github.com/menpo/menpofit/pull/170
+.. _#171: https://github.com/menpo/menpofit/pull/171
+.. _#172: https://github.com/menpo/menpofit/pull/172
+.. _#173: https://github.com/menpo/menpofit/pull/173
+.. _#174: https://github.com/menpo/menpofit/pull/174
+.. _#175: https://github.com/menpo/menpofit/pull/175
+.. _#176: https://github.com/menpo/menpofit/pull/176
+.. _#177: https://github.com/menpo/menpofit/pull/177
+.. _#178: https://github.com/menpo/menpofit/pull/178
+.. _#179: https://github.com/menpo/menpofit/pull/179
+.. _#180: https://github.com/menpo/menpofit/pull/180
+.. _#181: https://github.com/menpo/menpofit/pull/181
+.. _#182: https://github.com/menpo/menpofit/pull/182
+.. _#183: https://github.com/menpo/menpofit/pull/183
+.. _#185: https://github.com/menpo/menpofit/pull/185
+.. _#186: https://github.com/menpo/menpofit/pull/186
+.. _#188: https://github.com/menpo/menpofit/pull/188
