@@ -331,13 +331,16 @@ def test_project_out_of_a_basis_that_is_not_of_full_rank() -> None:
 
 
 def test_project_out_of_a_float32_basis_is_accurate_even_when_ill_conditioned() -> None:
-    # well conditioned: the float32 Gram matrix is used; ill conditioned: it is formed again in double precision
+    # columns of very different scales are harmless; near-collinear columns are not: their float32 Gram matrix
+    # loses the projection's accuracy (1e-2 at collinearity 1e-3) or cannot be factored (1e-4)
     rng = np.random.RandomState(8)
     x = rng.randn(400, 3)
-    for scales in (np.ones(20), np.logspace(0, -3, 20)):
-        basis = (rng.randn(400, 20) * scales).astype(np.float32)
+    for collinearity in (None, 1e-3, 1e-4):
+        basis = rng.randn(400, 20) * np.logspace(0, -3, 20)
+        if collinearity is not None:
+            basis[:, -1] = basis[:, 0] + collinearity * rng.randn(400)
+        basis = basis.astype(np.float32)
         P = ProjectOut(basis)
-        b = basis.astype(np.float64)
-        q, _ = np.linalg.qr(b)
+        q, _ = np.linalg.qr(basis.astype(np.float64))
         exact = x - q @ (q.T @ x)
-        assert np.abs(P(x) - exact).max() < 1e-3 * np.abs(exact).max(), scales[-1]
+        assert np.abs(P(x) - exact).max() < 1e-4 * np.abs(exact).max(), collinearity

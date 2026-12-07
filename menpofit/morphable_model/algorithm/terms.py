@@ -157,8 +157,9 @@ class ProjectOut:
     :math:`U^T U` is factorised once (Cholesky; a least-squares solve if it is
     not positive definite), so a projection costs two products with the
     basis. A ``float32`` basis's Gram matrix is formed in ``float32`` (twice as
-    fast) unless the factor shows its conditioning would cost more than about
-    ``1e-4`` relative accuracy, when it is formed again in double precision.
+    fast) unless the factor shows its conditioning, once its columns are
+    scaled to unit norm, would cost more than about ``1e-4`` relative accuracy:
+    then the basis is taken in double precision.
 
     Parameters
     ----------
@@ -174,22 +175,28 @@ class ProjectOut:
         self.basis = basis
         self._factor: Any = None
         self._pinv: NDArray[Any] | None = None
-        # the Gram matrix in the basis's type (twice as fast in float32); its conditioning squares the basis's, so if
-        # the Cholesky factor's diagonal shows that would cost more than about 1e-4 relative accuracy, again in double
+        # the Gram matrix in the basis's type (twice as fast in float32). Its accuracy is lost to near-collinear
+        # columns, not to columns of different scales (Cholesky does not mind those): so the conditioning that
+        # counts is that of the equilibrated matrix, whose Cholesky factor is the factor's rows over the columns'
+        # norms. If that would cost more than about 1e-4 relative accuracy (or float32 cannot factor it at all),
+        # the basis is taken in double precision
         gram = (basis.T @ basis).astype(np.float64)
         factor = self._cholesky(gram)
-        if factor is not None and basis.dtype != np.float64:
-            diagonal = np.abs(np.diag(factor[0]))
-            condition = (diagonal.max() / diagonal.min()) ** 2
-            if condition * np.finfo(basis.dtype).eps > 1e-4:
-                basis64 = basis.astype(np.float64)
-                factor = self._cholesky(basis64.T @ basis64)
+        if basis.dtype != np.float64:
+            precise = factor is None
+            if factor is not None:
+                diagonal = np.abs(np.diag(factor[0])) / np.sqrt(np.diag(gram))
+                condition = (diagonal.max() / diagonal.min()) ** 2
+                precise = condition * np.finfo(basis.dtype).eps > 1e-4
+            if precise:
+                # and the projections too: their products in float32 would lose the same accuracy
+                self.basis = basis.astype(np.float64)
+                gram = self.basis.T @ self.basis
+                factor = self._cholesky(gram)
         if factor is not None:
             self._factor = factor
         else:
-            self._pinv = np.linalg.pinv(
-                basis.astype(np.float64).T @ basis.astype(np.float64)
-            )
+            self._pinv = np.linalg.pinv(gram)
 
     @staticmethod
     def _cholesky(gram: NDArray[Any]) -> Any:
