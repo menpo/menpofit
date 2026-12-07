@@ -81,27 +81,31 @@ class NormalEquations:
                 self.H[s, t] += weight * (A.T @ B)
         self.cost += weight * float(residual @ residual)
 
-    def add_prior(self, weight: float, block: str, values: NDArray[Any]) -> None:
-        r"""Add :math:`w \lVert \theta_b \rVert^2`, a prior on a block's values.
+    def add_prior(
+        self, weight: float | NDArray[Any], block: str, values: NDArray[Any]
+    ) -> None:
+        r"""Add :math:`\sum_j w_j \theta_{b,j}^2`, a prior on a block's values.
 
         Parameters
         ----------
-        weight : `float`
-            The weight of the prior.
+        weight : `float` or ``(block size,)`` `ndarray`
+            The weight of the prior, or a weight for each parameter of the
+            block (such as identity and expression components of one shape
+            model, weighted differently).
         block : `str`
             The block.
         values : ``(block size,)`` `ndarray`
             The current values of the block's parameters.
         """
         s = self._block(block)
-        if values.shape != (s.stop - s.start,):
-            raise ValueError(
-                f"Expected {s.stop - s.start} values for {block!r}, not {values.shape}"
-            )
+        n = s.stop - s.start
+        if values.shape != (n,):
+            raise ValueError(f"Expected {n} values for {block!r}, not {values.shape}")
+        w = np.broadcast_to(np.asarray(weight, dtype=float), (n,))
         idx = np.arange(s.start, s.stop)
-        self.H[idx, idx] += weight
-        self.g[s] += weight * values
-        self.cost += weight * float(values @ values)
+        self.H[idx, idx] += w
+        self.g[s] += w * values
+        self.cost += float(w @ values**2)
 
     def solve(self) -> dict[str, NDArray[Any]]:
         r"""The Gauss-Newton step, per block.
