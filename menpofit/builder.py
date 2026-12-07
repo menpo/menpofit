@@ -9,7 +9,7 @@ import numpy as np
 from menpo.shape import mean_pointcloud, PointCloud, TriMesh
 from menpo.image import Image, MaskedImage
 from menpo.feature import no_op
-from menpo.transform import Scale, Translation, GeneralizedProcrustesAnalysis
+from menpo.transform import GeneralizedProcrustesAnalysis, Scale, Translation
 from menpo.visualize import print_dynamic
 
 from menpofit.visualize import print_progress
@@ -47,8 +47,16 @@ def compute_reference_shape(
     shapes: list[PointCloud], diagonal: float | None, verbose: bool = False
 ) -> PointCloud:
     r"""
-    Function that computes the reference shape as the mean shape of the provided
-    shapes.
+    Function that computes the reference shape: the mean of the provided
+    shapes after a generalised Procrustes alignment (:func:`align_shapes`),
+    in their mean orientation and at their mean size, centred on the origin.
+
+    The shapes are in the frames of their images, at different positions,
+    scales and rotations, so their plain mean averages their poses too, and
+    weighs each by its size in its image. The reference shape is the frame
+    the models are built in and the shape a fitter starts from in a bounding
+    box, and the shape models' means, aligned in the same way, coincide with
+    it.
 
     Parameters
     ----------
@@ -66,10 +74,11 @@ def compute_reference_shape(
     reference_shape : `menpo.shape.PointCloud`
         The reference shape.
     """
-    # the reference_shape is the mean shape of the images' landmarks
+    # the reference_shape is the mean shape of the images' landmarks, aligned
     if verbose:
         print_dynamic("- Computing reference shape")
-    reference_shape = mean_pointcloud(shapes)
+    # (in the shapes' mean orientation and at their mean size, centred on the origin: see align_shapes)
+    reference_shape = mean_pointcloud(align_shapes(shapes))
 
     # fix the reference_shape's diagonal length if asked
     if diagonal:
@@ -494,6 +503,15 @@ def align_shapes(shapes: Sequence[PointCloud]) -> list[PointCloud]:
     Function that aligns a set of shapes by applying Generalized Procrustes
     Analysis.
 
+    The aligned shapes are centred on the origin, in the shapes' mean
+    orientation, and their mean has the shapes' mean size. Procrustes aligns
+    the shapes to the first one, so its result would take that shape's
+    orientation: the mean orientation is the rotation nearest to the mean of
+    the rotations Procrustes turned the shapes by, undone. It does not depend
+    on the order of the shapes, nor on their sizes, so the shapes of an image
+    at every scale align to the same orientation, and the mean of the shapes
+    rescaled to a reference shape has its size.
+
     Parameters
     ----------
     shapes : `list` of `menpo.shape.PointCloud`
@@ -508,7 +526,21 @@ def align_shapes(shapes: Sequence[PointCloud]) -> list[PointCloud]:
     centered_shapes = [Translation(-s.centre()).apply(s) for s in shapes]
     # align centralized shape using Procrustes Analysis
     gpa = GeneralizedProcrustesAnalysis(centered_shapes)
-    return [s.aligned_source() for s in gpa.transforms]
+    aligned = np.array([t.aligned_source().points for t in gpa.transforms])
+    # the rotation part of each alignment, its linear part less its uniform scale
+    n_dims = aligned.shape[-1]
+    rotations = []
+    for t in gpa.transforms:
+        linear = t.h_matrix[:n_dims, :n_dims]
+        rotations.append(linear / np.abs(np.linalg.det(linear)) ** (1.0 / n_dims))
+    # the rotation nearest to their mean (the chordal mean), which turned the shapes on average
+    u, _, vt = np.linalg.svd(np.mean(rotations, axis=0))
+    mean_rotation = u @ np.diag([1.0] * (n_dims - 1) + [np.linalg.det(u @ vt)]) @ vt
+    # undo it (points are rows: p R^T turns by R, p R turns back), and give the mean the shapes' mean size
+    aligned = aligned @ mean_rotation
+    size = np.mean([np.linalg.norm(s.points) for s in centered_shapes])
+    aligned *= size / np.linalg.norm(aligned.mean(axis=0))
+    return [PointCloud(a, copy=False) for a in aligned]
 
 
 class MenpoFitBuilderWarning(Warning):
