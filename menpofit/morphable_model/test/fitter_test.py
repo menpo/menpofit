@@ -160,3 +160,68 @@ def test_the_package_imports_without_menpo3d() -> None:
         "assert not hasattr(m, 'MorphableModelFitter')\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_a_model_with_a_diagonal_fits_at_its_scale_and_answers_in_the_image(
+    problem: dict[str, Any],
+) -> None:
+    # the image is rescaled so the landmarks' diagonal is the model's, fitted, and the cameras mapped back
+    from menpo.feature import no_op
+    from menpo3d.morphablemodel import ColouredMorphableModel
+
+    model = problem["model"]
+    scaled_model = ColouredMorphableModel(
+        model.shape_model, model.texture_model, model.landmarks, no_op, 40
+    )
+    f = problem["camera"].projection_transform.focal_length
+    result = MorphableModelFitter(
+        scaled_model, n_samples=None, data_weight=100.0, shape_prior_weight=1e-6, eps=0
+    ).fit_from_shape(
+        problem["image"], problem["landmarks"], focal_length=f, max_iters=10
+    )
+    # in the original image: the given focal length, and landmarks on the image's
+    assert result.final_camera.projection_transform.focal_length == pytest.approx(f)
+    assert result.image.shape == problem["image"].shape
+    assert (
+        np.linalg.norm(
+            result.final_shape.points - problem["landmarks"].points, axis=1
+        ).max()
+        < 0.1
+    )
+    # the same fit as the algorithm makes on the image rescaled by hand
+    image = problem["image"].copy()
+    image.landmarks["l"] = problem["landmarks"]
+    image, transform = image.rescale_landmarks_to_diagonal_range(
+        40, group="l", return_transform=True
+    )
+    scale = 1 / transform.h_matrix[0, 0]
+    by_hand_fitter = MorphableModelFitter(
+        scaled_model, n_samples=None, data_weight=100.0, shape_prior_weight=1e-6, eps=0
+    )
+    camera = by_hand_fitter.initial_camera(
+        (image.shape[0], image.shape[1]), image.landmarks["l"], f * scale
+    )
+    by_hand = by_hand_fitter.algorithm(False).run(
+        image, camera, image.landmarks["l"], max_iters=10
+    )
+    assert_allclose(result.shape_parameters[-1], by_hand.shape_parameters[-1])
+    assert_allclose(
+        result.final_shape.points * scale, by_hand.final_shape.points, atol=1e-9
+    )
+
+
+def test_the_initial_camera_is_for_the_shape_the_fit_starts_from(
+    problem: dict[str, Any],
+) -> None:
+    # starting from the true shape, the camera from the landmarks puts them where they are
+    result = fitter(problem).fit_from_shape(
+        problem["image"],
+        problem["landmarks"],
+        focal_length=350.0,
+        initial_shape_parameters=TRUE_W,
+        max_iters=0,
+    )
+    error = np.linalg.norm(
+        result.reconstructed_initial_shape.points - problem["landmarks"].points, axis=1
+    )
+    assert error.max() < 1e-3

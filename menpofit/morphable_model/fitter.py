@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from menpo.shape import PointCloud
 from menpo3d.camera import PerspectiveCamera
 
+from menpofit.morphable_model.result import MorphableModelResult
 from menpofit.morphable_model.algorithm.lk import (
     MorphableModelLucasKanade,
     ProjectOutForwardAdditive,
@@ -14,10 +15,9 @@ from menpofit.morphable_model.algorithm.lk import (
 
 if TYPE_CHECKING:
     from menpo.image import Image
+    from menpo3d.camera import OrthographicCamera
     from menpo3d.morphablemodel import ColouredMorphableModel
     from numpy.typing import NDArray
-
-    from menpofit.morphable_model.result import MorphableModelResult
 
 
 class MorphableModelFitter:
@@ -72,8 +72,9 @@ class MorphableModelFitter:
         image_shape: tuple[int, int],
         landmarks: PointCloud,
         focal_length: float | None = None,
+        shape_parameters: NDArray[Any] | None = None,
     ) -> PerspectiveCamera:
-        r"""The camera that projects the model's mean landmarks onto the given ones.
+        r"""The camera that projects the model's landmarks onto the given ones.
 
         Parameters
         ----------
@@ -83,6 +84,9 @@ class MorphableModelFitter:
             The image's landmarks, (row, column), one per model landmark.
         focal_length : `float` or ``None``, optional
             The focal length, in pixels; ``None`` is the image's larger side.
+        shape_parameters : ``(n_shape,)`` `ndarray` or ``None``, optional
+            The shape model's normalised weights of the shape whose landmarks
+            are projected; the mean shape if ``None``.
 
         Returns
         -------
@@ -90,9 +94,16 @@ class MorphableModelFitter:
         """
         if focal_length is None:
             focal_length = float(max(image_shape))
-        mean = self.model.shape_model.mean().points[self.model.model_landmarks_index]
+        shape = (
+            self.model.shape_model.mean()
+            if shape_parameters is None
+            else self.model.shape_model.instance(
+                shape_parameters, normalized_weights=True
+            )
+        )
+        points = shape.points[self.model.model_landmarks_index]
         return PerspectiveCamera.init_from_2d_projected_shape(
-            PointCloud(mean), landmarks, image_shape, focal_length=focal_length
+            PointCloud(points), landmarks, image_shape, focal_length=focal_length
         )
 
     def fit_from_shape(
@@ -138,14 +149,56 @@ class MorphableModelFitter:
         """
         if optimise_focal_length is None:
             optimise_focal_length = focal_length is None
+        # the image at the model's scale (the landmarks' diagonal) and in its features
+        scale = 1.0
+        fitted_image = image
+        landmarks = initial_shape
+        if self.model.diagonal is not None:
+            fitted_image = image.copy()
+            fitted_image.landmarks["__initial_shape"] = initial_shape
+            fitted_image, transform = fitted_image.rescale_landmarks_to_diagonal_range(
+                self.model.diagonal, group="__initial_shape", return_transform=True
+            )
+            # the transform maps the rescaled image's points to the original's
+            scale = 1.0 / float(transform.h_matrix[0, 0])
+            landmarks = fitted_image.landmarks["__initial_shape"]
+            if focal_length is not None:
+                focal_length = focal_length * scale
+        fitted_image = self.model.holistic_features(fitted_image)
         camera = self.initial_camera(
-            (image.shape[0], image.shape[1]), initial_shape, focal_length
+            (fitted_image.shape[0], fitted_image.shape[1]),
+            landmarks,
+            focal_length,
+            shape_parameters=initial_shape_parameters,
         )
-        return self.algorithm(optimise_focal_length).run(
-            image,
+        result = self.algorithm(optimise_focal_length).run(
+            fitted_image,
             camera,
-            initial_shape,
+            landmarks,
             initial_shape_parameters=initial_shape_parameters,
             max_iters=max_iters,
+        )
+        # the cameras of the original image: a projection is linear in its focal length and principal point, so
+        # dividing both by the scale maps the rescaled image's points to the original's exactly
+        return MorphableModelResult(
+            model=result.model,
+            shape_parameters=result.shape_parameters,
+            cameras=[_rescaled_camera(c, 1.0 / scale) for c in result.cameras],
+            costs=result.costs,
+            cost_terms=result.cost_terms,
+            texture_parameters=result.texture_parameters,
+            diverged=result.diverged,
+            image=image,
+            initial_shape=initial_shape,
             gt_shape=gt_shape,
         )
+
+
+def _rescaled_camera(camera: OrthographicCamera, factor: float) -> OrthographicCamera:
+    # the camera that projects into an image `factor` times larger: its focal length and principal point scaled
+    camera = camera.copy()
+    projection = camera.projection_transform
+    projection.focal_length = projection.focal_length * factor
+    projection.height = projection.height * factor
+    projection.width = projection.width * factor
+    return camera
