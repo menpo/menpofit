@@ -36,6 +36,7 @@ extensions = [
     "sphinx.ext.viewcode",
     "sphinx.ext.autosummary",
     "sphinx.ext.napoleon",
+    "sphinx.ext.graphviz",
     "sphinxext.ref_prettify",
     "sphinxext.theme_hack",
     "sphinxmapxrefrole",
@@ -45,6 +46,9 @@ extensions = [
 from xref_map import xref_map
 
 xref_mapping_dict = xref_map
+
+# diagrams (graphviz directives) as SVG, which stay sharp at any width; needs `dot`
+graphviz_output_format = "svg"
 
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ["_templates"]

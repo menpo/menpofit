@@ -66,12 +66,15 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: Validate the Read the Docs configuration against its schema
         run: uvx check-jsonschema --builtin-schema vendor.readthedocs .readthedocs.yaml
+      - name: Install graphviz, for the diagrams (Read the Docs installs it too, apt_packages)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends graphviz
       - name: Install what Read the Docs installs
         run: |
           uv venv --python 3.13 .venv-docs
           uv pip install --python .venv-docs -r docs/requirements.txt .
       - name: Build the docs
         run: .venv-docs/bin/python -m sphinx -b html -j auto docs/source docs/_build 2>&1 | tee docs-build.log
-      - name: Autodoc must be able to import everything
+      - name: Autodoc must be able to import everything, and every diagram must render
         run: |
           if grep "autodoc: failed to import" docs-build.log; then exit 1; fi
+          if grep -E "dot command .* cannot be run|dot exited with error" docs-build.log; then exit 1; fi
