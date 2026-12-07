@@ -179,10 +179,16 @@ class ProjectOut:
             self._pinv = np.linalg.pinv(gram)
 
     def __call__(self, x: NDArray[Any]) -> NDArray[Any]:
-        r"""Project a vector ``(n,)`` or the columns of a matrix ``(n, m)``."""
-        coefficients = self.basis.T @ x
+        r"""Project a vector ``(n,)`` or the columns of a matrix ``(n, m)``.
+
+        The products with the basis are in the basis's type (a ``float32``
+        basis is not converted, a large copy every call); the small solve is
+        in double precision.
+        """
+        dtype = self.basis.dtype
+        coefficients = (self.basis.T @ x.astype(dtype, copy=False)).astype(np.float64)
         if self._factor is not None:
             coefficients = scipy.linalg.cho_solve(self._factor, coefficients)
         else:
             coefficients = self._pinv @ coefficients
-        return x - self.basis @ coefficients
+        return x - self.basis @ coefficients.astype(dtype)

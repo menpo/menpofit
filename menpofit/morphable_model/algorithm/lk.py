@@ -31,7 +31,7 @@ from menpo3d.camera import PerspectiveCamera
 from menpofit.morphable_model.algorithm.sampling import (
     SurfaceSamples,
     shape_basis_at,
-    texture_at,
+    TextureSampler,
     visible_samples,
 )
 from menpofit.morphable_model.algorithm.system import NormalEquations
@@ -115,6 +115,7 @@ class MorphableModelLucasKanade:
             np.asarray(model.model_landmarks_index)
         )
         self.landmark_basis = shape_basis_at(self.shape_model, self.landmark_samples)
+        self.texture_sampler = TextureSampler(model.texture_model, model.n_channels)
 
     @property
     def n_shape(self) -> int:
@@ -158,9 +159,7 @@ class MorphableModelLucasKanade:
             camera.apply(instance), image.shape, self.n_samples, rng
         )
         if samples.n_samples > 0:
-            t_mean, t_basis = texture_at(
-                self.model.texture_model, samples, self.model.n_channels
-            )
+            t_mean, t_basis = self.texture_sampler.at(samples)
             r, J = data_term(
                 camera,
                 samples.interpolate(in_view),
@@ -340,10 +339,15 @@ class ProjectOutForwardAdditive(MorphableModelLucasKanade):
     ) -> float:
         P = ProjectOut(texture_basis)
         before = system.cost
+        # one projection of the residual and every Jacobian together: the basis is read once
+        names = list(jacobians)
+        projected = P(np.column_stack([residual] + [jacobians[n] for n in names]))
+        splits = np.cumsum([1] + [jacobians[n].shape[1] for n in names])[:-1]
+        parts = np.split(projected, splits, axis=1)
         system.add(
             self.data_weight / len(residual),
-            P(residual),
-            {name: P(J) for name, J in jacobians.items()},
+            parts[0][:, 0],
+            dict(zip(names, parts[1:])),
         )
         return system.cost - before
 

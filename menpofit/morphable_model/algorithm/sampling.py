@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import scipy.sparse
 from menpo3d.rasterize import rasterize_barycentric_coordinates
 
 if TYPE_CHECKING:
@@ -117,6 +118,61 @@ def shape_basis_at(shape_model: PCAModel[Any], samples: SurfaceSamples) -> NDArr
     return basis * np.sqrt(shape_model.eigenvalues)
 
 
+class TextureSampler:
+    r"""A texture model laid out for sampling at points on the surface.
+
+    The basis is kept vertex by vertex (each vertex's channels and components
+    together, scaled by the square roots of the eigenvalues, in the model's
+    type), so the texture at a set of samples is a sparse interpolation
+    matrix (three vertices a sample) times it: contiguous rows rather than a
+    scattered gather from the model's component-by-component layout. It holds
+    a copy of the basis.
+
+    Parameters
+    ----------
+    texture_model : `menpo.model.PCAVectorModel`
+        A model of per-vertex textures of ``n_channels`` channels.
+    n_channels : `int`
+        The number of channels of the texture.
+    """
+
+    def __init__(self, texture_model: PCAVectorModel[Any], n_channels: int) -> None:
+        n_components = texture_model.n_components
+        components = texture_model.components
+        scale = np.sqrt(texture_model.eigenvalues).astype(components.dtype)
+        self.n_channels = n_channels
+        self.n_components = n_components
+        #: ``(n_vertices, n_channels)``: the mean
+        self.mean = texture_model.mean_vector.reshape(-1, n_channels)
+        #: ``(n_vertices, n_channels * n_components)``: the basis, vertex by vertex
+        self.basis = np.ascontiguousarray(
+            (components * scale[:, None])
+            .reshape(n_components, -1, n_channels)
+            .transpose(1, 2, 0)
+            .reshape(-1, n_channels * n_components)
+        )
+
+    def at(self, samples: SurfaceSamples) -> tuple[NDArray[Any], NDArray[Any]]:
+        r"""The mean and basis at the samples, as :func:`texture_at` gives them."""
+        n = samples.n_samples
+        interpolation = scipy.sparse.csr_matrix(
+            (
+                samples.bcoords.ravel().astype(self.basis.dtype),
+                samples.vertex_indices.ravel(),
+                np.arange(0, 3 * n + 1, 3),
+            ),
+            shape=(n, len(self.basis)),
+        )
+        mean = samples.interpolate(self.mean).T
+        basis = (
+            (interpolation @ self.basis)
+            .reshape(n, self.n_channels, self.n_components)
+            .transpose(1, 0, 2)
+            .reshape(-1, self.n_components)
+        )
+        return mean, basis
+
+
 def texture_at(
     texture_model: PCAVectorModel[Any], samples: SurfaceSamples, n_channels: int
 ) -> tuple[NDArray[Any], NDArray[Any]]:
@@ -124,7 +180,8 @@ def texture_at(
 
     A texture vector holds the channels of each vertex in turn. The sampled
     textures are ordered channel by channel instead, each channel's samples in
-    turn, as an image sampled at the points is.
+    turn, as an image sampled at the points is. To sample one model many
+    times, make a :class:`TextureSampler` once.
 
     Parameters
     ----------
@@ -140,12 +197,6 @@ def texture_at(
         The mean texture.
     basis : ``(n_channels * n_samples, n_components)`` `ndarray`
         The basis, per unit of each normalised weight (scaled by the square
-        roots of the eigenvalues).
+        roots of the eigenvalues), in the model's type.
     """
-    n_components = texture_model.n_components
-    mean = samples.interpolate(texture_model.mean_vector.reshape(-1, n_channels)).T
-    components = texture_model.components.reshape(n_components, -1, n_channels)
-    basis = np.einsum(
-        "pnvc,nv->cnp", components[:, samples.vertex_indices], samples.bcoords
-    ).reshape(-1, n_components)
-    return mean, basis * np.sqrt(texture_model.eigenvalues)
+    return TextureSampler(texture_model, n_channels).at(samples)
