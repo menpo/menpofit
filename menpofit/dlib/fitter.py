@@ -84,7 +84,8 @@ class DlibERT(MultiScaleNonParametricFitter):
     n_iterations : `int` or `list` of `int`, optional
         The number of iterations (cascades) of each level. If `list`, it must
         specify a value per scale. If `int`, then it defines the total number of
-        iterations (cascades) over all scales.
+        iterations (cascades) over all scales, split as evenly as possible with
+        the finer scales taking any remainder.
     feature_padding : `float` or `list` of `float`, optional
         When we randomly sample the pixels for the feature pool we do so in a
         box fit around the provided training landmarks. By default, this box

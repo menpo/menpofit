@@ -318,10 +318,23 @@ def check_max_components(
     return max_components_list
 
 
-def check_max_iters(max_iters: int | Sequence[int], n_scales: int) -> NDArray[Any]:
+def _split_over_scales(total: int, n_scales: int) -> list[int]:
+    # as evenly as possible, the finer (later) scales taking the remainder
+    base, remainder = divmod(total, n_scales)
+    return [base + (i >= n_scales - remainder) for i in range(n_scales)]
+
+
+def check_max_iters(
+    max_iters: int | np.integer | Sequence[int], n_scales: int
+) -> NDArray[Any]:
     r"""
     Function that checks the value of a `max_iters` parameter defined for
     multiple scales. It must be `int` or `list` of `int`.
+
+    An `int` (or a `list` of one) is the total over all the scales, split as
+    evenly as possible: the scales differ by at most one, and the finer scales
+    (the later ones) take the remainder. 20 over two scales is 10 and 10, 3 is
+    1 and 2, and 1 is 0 and 1.
 
     Parameters
     ----------
@@ -332,8 +345,8 @@ def check_max_iters(max_iters: int | Sequence[int], n_scales: int) -> NDArray[An
 
     Returns
     -------
-    max_iters : `list` of `int`
-        The list of values per scale.
+    max_iters : ``(n_scales,)`` `ndarray` of `int`
+        The values per scale.
 
     Raises
     ------
@@ -341,12 +354,10 @@ def check_max_iters(max_iters: int | Sequence[int], n_scales: int) -> NDArray[An
         max_iters can be integer, integer list containing 1 or {n_scales}
         elements or None
     """
-    if isinstance(max_iters, int):
-        per_scale: Sequence[Any] = [
-            np.round(max_iters / n_scales) for _ in range(n_scales)
-        ]
+    if isinstance(max_iters, (int, np.integer)):
+        per_scale: Sequence[Any] = _split_over_scales(int(max_iters), n_scales)
     elif len(max_iters) == 1 and n_scales > 1:
-        per_scale = [np.round(max_iters[0] / n_scales) for _ in range(n_scales)]
+        per_scale = _split_over_scales(int(max_iters[0]), n_scales)
     elif len(max_iters) == n_scales:
         per_scale = max_iters
     else:

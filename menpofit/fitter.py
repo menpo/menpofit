@@ -532,8 +532,9 @@ class MultiScaleNonParametricFitter(object):
             The list of ground truth shapes per scale.
         max_iters : `int` or `list` of `int`, optional
             The maximum number of iterations. If `int`, then it specifies the
-            maximum number of iterations over all scales. If `list` of `int`,
-            then specifies the maximum number of iterations per scale.
+            maximum number of iterations over all scales, split as evenly as
+            possible with the finer scales taking any remainder. If `list` of
+            `int`, then specifies the maximum number of iterations per scale.
         return_costs : `bool`, optional
             If ``True``, then the cost function values will be computed
             during the fitting procedure. Then these cost values will be
@@ -686,8 +687,9 @@ class MultiScaleNonParametricFitter(object):
             will start.
         max_iters : `int` or `list` of `int`, optional
             The maximum number of iterations. If `int`, then it specifies the
-            maximum number of iterations over all scales. If `list` of `int`,
-            then specifies the maximum number of iterations per scale.
+            maximum number of iterations over all scales, split as evenly as
+            possible with the finer scales taking any remainder. If `list` of
+            `int`, then specifies the maximum number of iterations per scale.
         gt_shape : `menpo.shape.PointCloud`, optional
             The ground truth shape associated to the image.
         return_costs : `bool`, optional
@@ -763,8 +765,9 @@ class MultiScaleNonParametricFitter(object):
             model's reference shape.
         max_iters : `int` or `list` of `int`, optional
             The maximum number of iterations. If `int`, then it specifies the
-            maximum number of iterations over all scales. If `list` of `int`,
-            then specifies the maximum number of iterations per scale.
+            maximum number of iterations over all scales, split as evenly as
+            possible with the finer scales taking any remainder. If `list` of
+            `int`, then specifies the maximum number of iterations per scale.
         gt_shape : `menpo.shape.PointCloud`, optional
             The ground truth shape associated to the image.
         return_costs : `bool`, optional

@@ -356,7 +356,8 @@ class SupervisedDescentAAMFitter(SupervisedDescentFitter):
     n_iterations : `int` or `list` of `int`, optional
         The number of iterations (cascades) of each level. If `list`, it must
         specify a value per scale. If `int`, then it defines the total number of
-        iterations (cascades) over all scales.
+        iterations (cascades) over all scales, split as evenly as possible with
+        the finer scales taking any remainder.
     n_perturbations : `int` or ``None``, optional
         The number of perturbations to be generated from the provided bounding
         boxes.
