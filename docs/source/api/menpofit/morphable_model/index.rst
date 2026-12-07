@@ -15,3 +15,16 @@ and to an update of the camera, and the update they assume.
     :maxdepth: 1
 
     derivatives
+
+Fitting terms
+-------------
+The terms of a fit (the texture against the image, and the landmarks), the
+model's shape and texture at points on its surface, and the Gauss-Newton
+system they are added to.
+
+.. toctree::
+    :maxdepth: 1
+
+    terms
+    sampling
+    system
