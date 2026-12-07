@@ -118,9 +118,9 @@ def problem() -> dict[str, Any]:
 
 
 def landmark_error(result: Any, landmarks: PointCloud, i: int = -1) -> float:
-    return float(
-        np.linalg.norm(result.projected_landmarks(i) - landmarks.points, axis=1).mean()
-    )
+    # the projected model landmarks: the start (reconstructed from the initial camera) or the end
+    shape = result.reconstructed_initial_shape if i == 0 else result.final_shape
+    return float(np.linalg.norm(shape.points - landmarks.points, axis=1).mean())
 
 
 @pytest.mark.parametrize(

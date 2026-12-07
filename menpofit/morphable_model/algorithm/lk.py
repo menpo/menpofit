@@ -21,12 +21,12 @@ too, with their own prior.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from menpo.feature import gradient
 from menpo.model import PCAModel
+from menpo3d.camera import PerspectiveCamera
 
 from menpofit.morphable_model.algorithm.sampling import (
     SurfaceSamples,
@@ -41,68 +41,14 @@ from menpofit.morphable_model.algorithm.terms import (
     landmark_term,
 )
 from menpofit.morphable_model.derivatives import n_camera_parameters, update_camera
+from menpofit.morphable_model.result import MorphableModelResult
 
 if TYPE_CHECKING:
     from menpo.image import Image
-    from menpo.shape import PointCloud, TriMesh
+    from menpo.shape import PointCloud
     from menpo3d.camera import OrthographicCamera
     from menpo3d.morphablemodel import ColouredMorphableModel
     from numpy.typing import NDArray
-
-
-@dataclass
-class MorphableModelAlgorithmResult:
-    r"""The iterations of a 3D Morphable Model fit.
-
-    Each list has an entry for the start and one per iteration.
-
-    Parameters
-    ----------
-    model : `menpo3d.morphablemodel.ColouredMorphableModel`
-        The model fitted.
-    shape_parameters : `list` of ``(n_shape,)`` `ndarray`
-        The shape model's normalised weights.
-    cameras : `list` of `menpo3d.camera.OrthographicCamera`
-        The cameras.
-    costs : `list` of `float`
-        The cost at each set of parameters. The texture is compared at points
-        drawn anew at each iteration, so costs of different iterations differ
-        by the draw as well as by the parameters.
-    texture_parameters : `list` of ``(n_texture,)`` `ndarray` or ``None``
-        The texture model's normalised weights, for an algorithm that
-        optimises them.
-    """
-
-    model: ColouredMorphableModel
-    shape_parameters: list[NDArray[Any]]
-    cameras: list[OrthographicCamera]
-    costs: list[float]
-    texture_parameters: list[NDArray[Any]] | None = None
-    #: the parts of each cost: ``"texture"``, ``"landmarks"``, ``"shape_prior"`` (and ``"texture_prior"``)
-    cost_terms: list[dict[str, float]] = field(default_factory=list)
-
-    @property
-    def n_iters(self) -> int:
-        return len(self.shape_parameters) - 1
-
-    def mesh(self, i: int = -1) -> TriMesh:
-        r"""The shape at an iteration (the last by default), in the model's frame."""
-        return self.model.shape_model.instance(
-            self.shape_parameters[i], normalized_weights=True
-        )
-
-    @property
-    def final_mesh(self) -> TriMesh:
-        return self.mesh(-1)
-
-    @property
-    def initial_mesh(self) -> TriMesh:
-        return self.mesh(0)
-
-    def projected_landmarks(self, i: int = -1) -> NDArray[Any]:
-        r"""The model's landmarks projected into the image at an iteration, (row, column)."""
-        points = self.mesh(i).points[self.model.model_landmarks_index]
-        return self.cameras[i].apply(points)[:, :2]
 
 
 class MorphableModelLucasKanade:
@@ -257,10 +203,16 @@ class MorphableModelLucasKanade:
         image: Image,
         initial_camera: OrthographicCamera,
         landmarks: PointCloud | None = None,
-        initial_shape: NDArray[Any] | None = None,
+        initial_shape_parameters: NDArray[Any] | None = None,
         max_iters: int = 10,
-    ) -> MorphableModelAlgorithmResult:
+        gt_shape: PointCloud | None = None,
+    ) -> MorphableModelResult:
         r"""Fit the model to an image.
+
+        The fit stops after ``max_iters`` iterations, when the projected
+        landmarks move less than ``eps`` in an iteration, or when a step would
+        put a vertex behind a perspective camera or make the model not finite
+        (the result is then marked ``diverged`` and ends before that step).
 
         Parameters
         ----------
@@ -272,15 +224,17 @@ class MorphableModelLucasKanade:
         landmarks : `menpo.shape.PointCloud` or ``None``, optional
             The image's landmarks, (row, column), one per model landmark; if
             ``None``, the landmark term is left out.
-        initial_shape : ``(n_shape,)`` `ndarray` or ``None``, optional
+        initial_shape_parameters : ``(n_shape,)`` `ndarray` or ``None``, optional
             The shape model's normalised weights to start from; the mean shape
             if ``None``.
         max_iters : `int`, optional
             The most iterations.
+        gt_shape : `menpo.shape.PointCloud` or ``None``, optional
+            The image's true landmarks, for the result's landmark errors.
 
         Returns
         -------
-        result : :class:`MorphableModelAlgorithmResult`
+        result : :map:`MorphableModelResult`
         """
         if image.n_channels != self.model.n_channels:
             raise ValueError(
@@ -291,8 +245,8 @@ class MorphableModelLucasKanade:
         image_gradient = gradient(image)
         shape = (
             np.zeros(self.n_shape)
-            if initial_shape is None
-            else np.array(initial_shape, dtype=float)
+            if initial_shape_parameters is None
+            else np.array(initial_shape_parameters, dtype=float)
         )
         camera = initial_camera
         texture = self._texture_parameters()
@@ -300,40 +254,63 @@ class MorphableModelLucasKanade:
         textures = None if texture is None else [texture]
         costs: list[float] = []
         cost_terms: list[dict[str, float]] = []
-        for k in range(max_iters + 1):
+        diverged = False
+        for _ in range(max_iters):
             system, terms = self._system(
                 image, image_gradient, target, shape, camera, texture, rng
             )
             costs.append(system.cost)
             cost_terms.append(terms)
-            if k == max_iters:
-                break
             step = system.solve()
-            before = self._projected_landmarks(shape, camera)
-            shape = shape + step["shape"]
-            camera = update_camera(camera, step["camera"], self.with_focal_length)
+            new_shape = shape + step["shape"]
+            new_camera = update_camera(camera, step["camera"], self.with_focal_length)
+            if not self._in_front_of_the_camera(new_shape, new_camera):
+                diverged = True
+                break
+            moved = np.linalg.norm(
+                self._projected_landmarks(new_shape, new_camera)
+                - self._projected_landmarks(shape, camera),
+                axis=1,
+            ).mean()
+            shape, camera = new_shape, new_camera
             shapes.append(shape)
             cameras.append(camera)
             if texture is not None and textures is not None:
                 texture = texture + step["texture"]
                 textures.append(texture)
-            moved = np.linalg.norm(
-                self._projected_landmarks(shape, camera) - before, axis=1
-            ).mean()
             if moved < self.eps:
-                system, terms = self._system(
-                    image, image_gradient, target, shape, camera, texture, rng
-                )
-                costs.append(system.cost)
-                cost_terms.append(terms)
                 break
-        return MorphableModelAlgorithmResult(
+        if not diverged:
+            # the cost of the parameters the fit ends with
+            system, terms = self._system(
+                image, image_gradient, target, shape, camera, texture, rng
+            )
+            costs.append(system.cost)
+            cost_terms.append(terms)
+        return MorphableModelResult(
             model=self.model,
             shape_parameters=shapes,
             cameras=cameras,
             costs=costs,
-            texture_parameters=textures,
             cost_terms=cost_terms,
+            texture_parameters=textures,
+            diverged=diverged,
+            image=image,
+            initial_shape=landmarks,
+            gt_shape=gt_shape,
+        )
+
+    def _in_front_of_the_camera(
+        self, shape: NDArray[Any], camera: OrthographicCamera
+    ) -> bool:
+        # every vertex finite, and in front of a perspective camera
+        points = camera.view_transform.apply(
+            self.shape_model.instance(shape, normalized_weights=True).points
+        )
+        if not np.isfinite(points).all():
+            return False
+        return not isinstance(camera, PerspectiveCamera) or bool(
+            (points[:, 2] > 0).all()
         )
 
     def _projected_landmarks(
