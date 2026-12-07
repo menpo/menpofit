@@ -30,6 +30,10 @@ Fitter
 
 Lucas-Kanade Optimisation Algorithms
 ------------------------------------
+Like the AAM's, each algorithm has a linearisation: the forward compositional
+algorithm a ``LinearisedWarpedImage``, the inverse compositional one a
+``LinearisedTemplate`` (see the AAM's :ref:`Linearisations
+<api-aam-index>`).
 
 .. toctree::
     :maxdepth: 1
