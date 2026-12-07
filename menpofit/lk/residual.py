@@ -767,7 +767,7 @@ class GradientImages(Residual):
         # d_psi:  dims x dims x ch x h x w
         # dw_dp:  dims x             h x w x params
         # sdi:           dims x ch x h x w x params
-        sdi = np.einsum("dkc...,d...p->kc...p", d_psi, dW_dp)
+        sdi = np.einsum("dkc...,d...p->kc...p", d_psi, np.ascontiguousarray(dW_dp))
 
         # reshape steepest descent images
         # sdi: (dims x ch x pixels) x params
@@ -944,7 +944,7 @@ class GradientCorrelation(Residual):
         # d_phi:  dims x ch x h x w
         # dw_dp:  dims x      h x w x params
         # sdi:           ch x h x w x params
-        sdi = np.einsum("dc...,d...p->c...p", d_phi, dW_dp)
+        sdi = np.einsum("dc...,d...p->c...p", d_phi, np.ascontiguousarray(dW_dp))
 
         # reshape steepest descent images
         # sdi: (ch x pixels) x params
