@@ -21,6 +21,16 @@ simultaneous algorithm, the texture.
     MorphableModelFitterResult
     images
 
+Evaluation
+----------
+The dense 3D error of a reconstruction, as the 3dMDLab and 4DMaja benchmarks
+measure it.
+
+.. toctree::
+    :maxdepth: 1
+
+    error
+
 Algorithms
 ----------
 Gauss-Newton algorithms that fit the model's shape and the camera to an image,
