@@ -50,4 +50,26 @@ def test_a_fit_takes_the_iterations_it_is_given():
     )
     result = fitter.fit_from_shape(image, gt, max_iters=1)
     assert result.n_iters_per_scale == [0, 1]
+    assert result.n_iters == 1
 
+
+def test_a_lucas_kanade_result_counts_its_iterations_once():
+    # it subtracted the number of scales twice: 20 iterations were reported as 18
+    from menpofit.lk.test.gradient_residuals_test import _scene
+    from menpofit.lk import LucasKanadeFitter
+    from menpofit.transform import DifferentiableAlignmentAffine
+
+    image, template, source, gt = _scene(size=40)
+    template.landmarks["PTS"] = source
+    fitter = LucasKanadeFitter(
+        template,
+        group="PTS",
+        transform=DifferentiableAlignmentAffine,
+        scales=(0.5, 1.0),
+        diagonal=None,
+    )
+    result = fitter.fit_from_shape(image, gt, max_iters=[3, 4])
+    assert result.n_iters_per_scale == [3, 4]
+    assert result.n_iters == 7
+    # the initial shape, then the reconstruction and the iterations of each scale
+    assert len(result.shapes) == 1 + 2 + 7
