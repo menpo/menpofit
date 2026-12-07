@@ -371,6 +371,7 @@ types. Nothing changes when the code runs.
 
 Github Pull Requests
 ....................
+- `#199`_ ``menpofit.morphable_model``: project-out and simultaneous Gauss-Newton 3DMM fitting (@patricksnape)
 - `#198`_ ``menpofit.morphable_model``: the terms of a 3DMM fit and their Gauss-Newton system (@patricksnape)
 - `#197`_ ``menpofit.morphable_model`` (the ``3d`` extra): the camera derivatives for fitting 3D Morphable Models (@patricksnape)
 - `#196`_ The reference shape is the Procrustes mean of the training shapes (@patricksnape)
@@ -477,6 +478,7 @@ Github Pull Requests
 .. _#193: https://github.com/menpo/menpofit/pull/193
 .. _#194: https://github.com/menpo/menpofit/pull/194
 .. _#195: https://github.com/menpo/menpofit/pull/195
+.. _#199: https://github.com/menpo/menpofit/pull/199
 .. _#198: https://github.com/menpo/menpofit/pull/198
 .. _#197: https://github.com/menpo/menpofit/pull/197
 .. _#196: https://github.com/menpo/menpofit/pull/196
