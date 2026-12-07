@@ -897,6 +897,11 @@ def generate_perturbations_from_gt(
     Function that returns a callable that generates perturbations of the bounding
     boxes of the provided images.
 
+    The perturbed boxes are attached to the images as landmark groups named
+    ``__generated_bb_<k>``, so that they are rescaled with them, and the
+    callable reads them back. They replace the boxes of an earlier call on the
+    same images.
+
     Parameters
     ----------
     images : `list` of `menpo.image.Image`
@@ -955,6 +960,10 @@ def generate_perturbations_from_gt(
     wrap = partial(print_progress, prefix=msg, verbose=verbose)
     for im in wrap(images):
         gt_s = im.landmarks[gt_group].bounding_box()
+
+        # the boxes of an earlier call on the same images would be read back with these
+        for stale in list(im.landmarks.keys_matching("__generated_bb_*")):
+            del im.landmarks[stale]
 
         k = 0
         im_bounds = im.bounds()
