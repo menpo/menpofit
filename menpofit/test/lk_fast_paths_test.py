@@ -138,6 +138,8 @@ def test_the_precomputed_products_with_the_jacobian_are_the_products(
     )
     alg.c = c
     alg.a = alg._appearance_instance(c)
+    # a fit's warped image, which the inverse algorithms do not linearise
+    alg.i = alg.a
     J = alg._compute_jacobian()
     left = alg.pinv_A_m if cls is lk.WibergInverseCompositional else alg.A_m.T
     precomputed = product(alg, J, c)
@@ -259,6 +261,8 @@ def test_the_precomputed_patch_products_with_the_jacobian_are_the_products(
     )
     alg.c = c
     alg.a = alg._appearance_instance(c)
+    # a fit's warped image, which the inverse algorithms do not linearise
+    alg.i = alg.a
     J = alg._compute_jacobian()
     left = alg.pinv_A_m if cls is lk.WibergInverseCompositional else alg.A_m.T
     assert_allclose(

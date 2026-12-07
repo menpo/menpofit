@@ -9,6 +9,11 @@ from menpofit.aam.algorithm.lk import (
     LucasKanadeBaseInterface,
     LucasKanadePatchBaseInterface,
 )
+from menpofit.aam.algorithm.linearisation import (
+    Linearisation,
+    LinearisedTemplate,
+    LinearisedWarpedImage,
+)
 from menpofit.differentiable import WarpT
 
 if TYPE_CHECKING:
@@ -107,7 +112,7 @@ class ATMLucasKanadeLinearInterface(
     `menpofit.atm.LinearATM` and `menpofit.atm.LinearMaskedATM`.
     """
 
-    def compose_warp(self, dp: NDArray[Any], inverse: bool) -> None:
+    def compose_warp(self, dp: NDArray[Any]) -> None:
         r"""
         Updates the parameters additively: a linear ATM's shape model gives the
         dense points of the warp directly, so there is no warp to compose with.
@@ -116,30 +121,19 @@ class ATMLucasKanadeLinearInterface(
         ----------
         dp : ``(n_params,)`` `ndarray`
             The increment of the parameters.
-        inverse : `bool`
-            Whether the increment is of an inverse compositional algorithm,
-            whose parameters move by ``-dp``.
         """
-        self.transform._from_vector_inplace(
-            self.transform.as_vector() + (-dp if inverse else dp)
-        )
+        self.transform._from_vector_inplace(self.transform.as_vector() + dp)
 
-    def parameter_jacobian(self, inverse: bool) -> NDArray[Any]:
+    def parameter_jacobian(self) -> NDArray[Any]:
         r"""
         The first order change of the parameters per unit of the increment:
-        plus or minus the identity, as the update is additive.
-
-        Parameters
-        ----------
-        inverse : `bool`
-            Whether the parameters move by ``-dp``.
+        the identity, as the update is additive.
 
         Returns
         -------
         K : ``(n_params, n_params)`` `ndarray`
         """
-        identity = np.eye(self.transform.n_parameters)
-        return -identity if inverse else identity
+        return np.eye(self.transform.n_parameters)
 
     def algorithm_result(  # type: ignore[override]  # an ATM has no appearance model, so no appearance_parameters
         self,
@@ -260,6 +254,13 @@ class LucasKanade(object):
         Value for checking the convergence of the optimization.
     """
 
+    #: What the algorithm linearises, the warped image (forward
+    #: compositional) or the template (inverse compositional), and how it
+    #: updates its warp: each algorithm's.
+    linearisation: Linearisation
+    #: The increment of the shape parameters the algorithm last solved for.
+    dp: NDArray[Any]
+
     def __init__(
         self, atm_interface: LucasKanadeBaseInterface, eps: float = 10**-5
     ) -> None:
@@ -311,8 +312,11 @@ class LucasKanade(object):
 
     def _map_parameter_jacobian(self) -> NDArray[Any]:
         # K, the first order change of the parameters per unit of the increment: the parameters after the update
-        # are p + K dp. Each algorithm's, as it updates its warp (_update_warp)
-        raise NotImplementedError
+        # are p + K dp, as the algorithm updates its warp (_update_warp)
+        return self.linearisation.parameter_jacobian(self.interface)
+
+    def _update_warp(self) -> None:
+        self.linearisation.compose_warp(self.interface, self.dp)
 
 
 class Compositional(LucasKanade):
@@ -321,9 +325,6 @@ class Compositional(LucasKanade):
     """
 
     def _solve(self, map_inference: bool) -> NDArray[Any]:
-        raise NotImplementedError
-
-    def _update_warp(self) -> None:
         raise NotImplementedError
 
     def run(
@@ -440,11 +441,13 @@ class ForwardCompositional(Compositional):
     Forward Compositional (FC) Gauss-Newton algorithm.
     """
 
+    linearisation = LinearisedWarpedImage()
+
     def _solve(self, map_inference: bool) -> NDArray[Any]:
-        # compute warped image gradient
-        nabla_i = self.interface.gradient(self.i)
-        # compute masked forward Jacobian
-        J_m = self.interface.steepest_descent_images(nabla_i, self.dW_dp)
+        # the masked Jacobian of the error, of the warped image less the template
+        J_m = self.linearisation.steepest_descent_images(
+            self.interface, self.i, self.template, self.dW_dp
+        )
         # compute masked forward Hessian
         JJ_m = J_m.T.dot(J_m)
         # solve for increments on the shape parameters
@@ -460,13 +463,6 @@ class ForwardCompositional(Compositional):
         else:
             return self.interface.solve_shape_ml(JJ_m, J_m, self.e_m)
 
-    def _update_warp(self) -> None:
-        # update warp based on forward composition
-        self.interface.compose_warp(self.dp, inverse=False)
-
-    def _map_parameter_jacobian(self) -> NDArray[Any]:
-        return self.interface.parameter_jacobian(inverse=False)
-
     def __str__(self) -> str:
         return "Forward Compositional Algorithm"
 
@@ -476,13 +472,15 @@ class InverseCompositional(Compositional):
     Inverse Compositional (IC) Gauss-Newton algorithm.
     """
 
+    linearisation = LinearisedTemplate()
+
     def _precompute(self) -> None:
         # call super method
         super(InverseCompositional, self)._precompute()
-        # compute appearance model mean gradient
-        nabla_t = self.interface.gradient(self.template)
-        # compute masked inverse Jacobian
-        self.J_m = self.interface.steepest_descent_images(-nabla_t, self.dW_dp)
+        # the masked Jacobian of the error, which linearises the template: it is the same at every iteration
+        self.J_m = self.interface.steepest_descent_images(
+            self.linearisation.gradient(self.interface, self.template), self.dW_dp
+        )
         # compute masked inverse Hessian
         self.JJ_m = self.J_m.T.dot(self.J_m)
         # compute masked Jacobian pseudo-inverse
@@ -501,13 +499,6 @@ class InverseCompositional(Compositional):
             )
         else:
             return -self.pinv_J_m.dot(self.e_m)
-
-    def _update_warp(self) -> None:
-        # update warp based on inverse composition
-        self.interface.compose_warp(self.dp, inverse=True)
-
-    def _map_parameter_jacobian(self) -> NDArray[Any]:
-        return self.interface.parameter_jacobian(inverse=True)
 
     def __str__(self) -> str:
         return "Inverse Compositional Algorithm"
