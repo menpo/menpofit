@@ -503,14 +503,12 @@ def align_shapes(shapes: Sequence[PointCloud]) -> list[PointCloud]:
     Function that aligns a set of shapes by applying Generalized Procrustes
     Analysis.
 
-    The aligned shapes are centred on the origin, in the shapes' mean
-    orientation, and their mean has the shapes' mean size. Procrustes aligns
-    the shapes to the first one, so its result would take that shape's
-    orientation: the mean orientation is the rotation nearest to the mean of
-    the rotations Procrustes turned the shapes by, undone. It does not depend
-    on the order of the shapes, nor on their sizes, so the shapes of an image
-    at every scale align to the same orientation, and the mean of the shapes
-    rescaled to a reference shape has its size.
+    The aligned shapes are centred on the origin and in the shapes' mean
+    orientation (menpo's ``GeneralizedProcrustesAnalysis``, which does not
+    depend on the order of the shapes nor on their sizes), and their mean has
+    the shapes' mean size. So the shapes of an image at every scale align to
+    the same orientation, and the mean of the shapes rescaled to a reference
+    shape has its size.
 
     Parameters
     ----------
@@ -524,20 +522,10 @@ def align_shapes(shapes: Sequence[PointCloud]) -> list[PointCloud]:
     """
     # centralize shapes
     centered_shapes = [Translation(-s.centre()).apply(s) for s in shapes]
-    # align centralized shape using Procrustes Analysis
+    # align centralized shape using Procrustes Analysis (in the shapes' mean orientation)
     gpa = GeneralizedProcrustesAnalysis(centered_shapes)
     aligned = np.array([t.aligned_source().points for t in gpa.transforms])
-    # the rotation part of each alignment, its linear part less its uniform scale
-    n_dims = aligned.shape[-1]
-    rotations = []
-    for t in gpa.transforms:
-        linear = t.h_matrix[:n_dims, :n_dims]
-        rotations.append(linear / np.abs(np.linalg.det(linear)) ** (1.0 / n_dims))
-    # the rotation nearest to their mean (the chordal mean), which turned the shapes on average
-    u, _, vt = np.linalg.svd(np.mean(rotations, axis=0))
-    mean_rotation = u @ np.diag([1.0] * (n_dims - 1) + [np.linalg.det(u @ vt)]) @ vt
-    # undo it (points are rows: p R^T turns by R, p R turns back), and give the mean the shapes' mean size
-    aligned = aligned @ mean_rotation
+    # give the mean the shapes' mean size
     size = np.mean([np.linalg.norm(s.points) for s in centered_shapes])
     aligned *= size / np.linalg.norm(aligned.mean(axis=0))
     return [PointCloud(a, copy=False) for a in aligned]

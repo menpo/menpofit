@@ -5,5 +5,5 @@ sphinxmapxrefrole>=0.2
 # menpo 0.13 is only released as a pre-release so far: naming it here lets pip take it, for menpo
 # only. The package is installed without its dependencies (.readthedocs.yaml), so what it needs
 # besides menpo is listed here. Remove all of this when menpo 0.13 is released.
-menpo>=0.13.0rc4
+menpo>=0.13.0rc5
 pandas>=1.5
