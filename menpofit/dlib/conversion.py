@@ -18,7 +18,8 @@ def all_parts(det: Any) -> list[tuple[int, int]]:  # det: dlib object
 
 
 def pointcloud_to_dlib_parts(pcloud: PointCloud) -> list[Any]:
-    return [dlib.point(int(p[1]), int(p[0])) for p in pcloud.points]
+    # dlib's points are integers: rounded, as int() would truncate them all towards zero (half a pixel on average)
+    return [dlib.point(round(p[1]), round(p[0])) for p in pcloud.points]
 
 
 def dlib_full_object_detection_to_pointcloud(
@@ -34,7 +35,10 @@ def dlib_rect_to_bounding_box(rect: Any) -> PointDirectedGraph:  # a dlib.rectan
 def pointcloud_to_dlib_rect(pg: PointDirectedGraph) -> Any:  # a dlib.rectangle
     min_p, max_p = pg.bounds()
     return dlib.rectangle(
-        left=int(min_p[1]), top=int(min_p[0]), right=int(max_p[1]), bottom=int(max_p[0])
+        left=round(min_p[1]),
+        top=round(min_p[0]),
+        right=round(max_p[1]),
+        bottom=round(max_p[0]),
     )
 
 

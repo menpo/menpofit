@@ -32,6 +32,31 @@ def test_a_dlib_detection_becomes_a_pointcloud_of_row_column_points(monkeypatch)
         sys.modules.pop("menpofit.dlib.conversion", None)  # do not keep the stand-in's
 
 
+def test_points_and_boxes_go_to_dlib_rounded(monkeypatch):
+    # dlib's points are integers: int() truncated every coordinate towards zero, half a pixel on average,
+    # which shifted every training target the same way. A stand-in records what dlib is given.
+    from menpo.shape import PointCloud
+
+    fake = types.ModuleType("dlib")
+    setattr(fake, "point", lambda x, y: (x, y))
+    setattr(fake, "rectangle", lambda **kw: kw)
+    monkeypatch.setitem(sys.modules, "dlib", fake)
+    monkeypatch.delitem(sys.modules, "menpofit.dlib.conversion", raising=False)
+    conversion = importlib.import_module("menpofit.dlib.conversion")
+    try:
+        # (y, x) in menpo, (x, y) in dlib
+        shape = PointCloud(np.array([[2.7, 10.6], [3.2, 11.4], [4.5, 12.5]]))
+        assert conversion.pointcloud_to_dlib_parts(shape) == [(11, 3), (11, 3), (12, 4)]
+        box = conversion.pointcloud_to_dlib_rect(shape.bounding_box())
+        assert box == dict(left=11, top=3, right=12, bottom=4)
+        # rounding has no bias: over many points the mean offset is about 0, not -0.5
+        points = np.random.RandomState(0).rand(10000, 2) * 100
+        sent = np.array(conversion.pointcloud_to_dlib_parts(PointCloud(points)))
+        assert np.abs((sent[:, ::-1] - points).mean(0)).max() < 0.01
+    finally:
+        sys.modules.pop("menpofit.dlib.conversion", None)  # do not keep the stand-in's
+
+
 def test_dlib_ert_trains_and_fits():
     pytest.importorskip("dlib")
     from menpofit.dlib import DlibERT
