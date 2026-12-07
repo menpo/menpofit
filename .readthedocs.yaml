@@ -5,6 +5,9 @@ build:
   os: ubuntu-lts-latest
   tools:
     python: "3.13"
+  apt_packages:
+    # dot, for the diagrams (sphinx.ext.graphviz)
+    - graphviz
   jobs:
     post_checkout:
       # the version comes from git tags (setuptools-scm) but Read the Docs clones shallowly

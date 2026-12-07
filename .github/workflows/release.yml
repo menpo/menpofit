@@ -66,6 +66,8 @@ jobs:
           fi
       - name: Validate the Read the Docs configuration against its schema
         run: uvx check-jsonschema --builtin-schema vendor.readthedocs .readthedocs.yaml
+      - name: Install graphviz, for the diagrams (Read the Docs installs it too, apt_packages)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends graphviz
       - name: Install what Read the Docs installs
         run: |
           uv venv --python 3.13 .venv-docs
