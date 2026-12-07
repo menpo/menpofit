@@ -23,6 +23,19 @@ Optimisation Algorithms
     ForwardCompositional
     InverseCompositional
 
+Linearisations
+--------------
+What an algorithm linearises (the template, or the warped image), which the
+residuals use instead of knowing the algorithm.
+
+.. toctree::
+    :maxdepth: 1
+
+    Linearisation
+    LinearisedTemplate
+    LinearisedWarpedImage
+    LinearisedImage
+
 Residuals
 ---------
 

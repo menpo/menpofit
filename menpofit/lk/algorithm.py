@@ -5,6 +5,7 @@ from typing import Any, TYPE_CHECKING
 from scipy.linalg import lu_factor, lu_solve, norm
 import numpy as np
 
+from .linearisation import LinearisedImage, LinearisedTemplate, LinearisedWarpedImage
 from .result import LucasKanadeAlgorithmResult
 
 if TYPE_CHECKING:
@@ -156,17 +157,18 @@ class ForwardAdditive(LucasKanade):
                 dW_dp.shape[:1] + self.template.shape + dW_dp.shape[-1:]
             )
 
+            # the warped image, linearised in the frame of the input image
+            linearisation = LinearisedImage(image, self.template, self.transform)
+
             # compute steepest descent images
-            filtered_J, J = self.residual.steepest_descent_images(
-                image, dW_dp, forward=(self.template, self.transform)
-            )
+            filtered_J, J = self.residual.steepest_descent_images(linearisation, dW_dp)
 
             # compute hessian
             H = self.residual.hessian(filtered_J, sdi2=J)
 
             # compute steepest descent parameter updates.
             sd_dp = self.residual.steepest_descent_update(
-                filtered_J, IWxp, self.template
+                filtered_J, linearisation, IWxp, self.template
             )
 
             # compute gradient descent parameter updates
@@ -302,15 +304,20 @@ class ForwardCompositional(LucasKanade):
                 self.template.mask, self.transform, warp_landmarks=False
             )
 
+            # the warped image, linearised in the template frame
+            linearisation = LinearisedWarpedImage(IWxp)
+
             # compute steepest descent images
-            filtered_J, J = self.residual.steepest_descent_images(IWxp, self.dW_dp)
+            filtered_J, J = self.residual.steepest_descent_images(
+                linearisation, self.dW_dp
+            )
 
             # compute hessian
             H = self.residual.hessian(filtered_J, sdi2=J)
 
             # compute steepest descent parameter updates.
             sd_dp = self.residual.steepest_descent_update(
-                filtered_J, IWxp, self.template
+                filtered_J, linearisation, IWxp, self.template
             )
 
             # compute gradient descent parameter updates
@@ -388,8 +395,12 @@ class InverseCompositional(LucasKanade):
         # compute warp jacobian
         dW_dp = np.rollaxis(self.transform.d_dp(self.template.indices()), -1)
         dW_dp = dW_dp.reshape(dW_dp.shape[:1] + self.template.shape + dW_dp.shape[-1:])
+        # the template is linearised, once
+        self._linearisation = LinearisedTemplate(self.template)
         # compute steepest descent images
-        self.filtered_J, J = self.residual.steepest_descent_images(self.template, dW_dp)
+        self.filtered_J, J = self.residual.steepest_descent_images(
+            self._linearisation, dW_dp
+        )
         # compute hessian
         self.H = self.residual.hessian(self.filtered_J, sdi2=J)
         # the Hessian is fixed: factor it once
@@ -451,12 +462,12 @@ class InverseCompositional(LucasKanade):
             )
 
             # compute steepest descent parameter updates.
-            sd_dp = self.residual.inverse_steepest_descent_update(
-                self.filtered_J, IWxp, self.template
+            sd_dp = self.residual.steepest_descent_update(
+                self.filtered_J, self._linearisation, IWxp, self.template
             )
 
             # compute gradient descent parameter updates
-            dp: NDArray[np.float64] = np.real(lu_solve(self._H_factor, sd_dp))
+            dp: NDArray[np.float64] = -np.real(lu_solve(self._H_factor, sd_dp))
 
             # update warp
             inv_dp = self.transform.pseudoinverse_vector(dp)
