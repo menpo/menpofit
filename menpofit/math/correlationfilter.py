@@ -42,12 +42,13 @@ def mosse(
     f : ``(1, response_h, response_w)`` `ndarray`
         Minimum Output Sum od Squared Errors (MOSSE) filter associated to
         the training images.
-    sXY : ``(N,)`` `ndarray`
-        The auto-correlation array, where
-        ``N = (image_h+response_h-1) * (image_w+response_w-1) * n_channels``.
-    sXX : ``(N, N)`` `ndarray`
-        The cross-correlation array, where
-        ``N = (image_h+response_h-1) * (image_w+response_w-1) * n_channels``.
+    sXY : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The cross spectral energy ``sum_n conj(X_n) Y`` at every frequency,
+        where ``ext_h = image_h + response_h - 1`` and
+        ``ext_w = image_w + response_w - 1``.
+    sXX : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The auto spectral energy ``sum_n conj(X_n) X_n`` of each channel at
+        every frequency.
 
     References
     ----------
@@ -114,12 +115,12 @@ def imosse(
 
     Parameters
     ----------
-    A : ``(N,)`` `ndarray`
-        The current auto-correlation array, where
-        ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``.
-    B : ``(N, N)`` `ndarray`
-        The current cross-correlation array, where
-        ``N = (patch_h+response_h-1) * (patch_w+response_w-1) * n_channels``.
+    A : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The current cross spectral energy ``sXY``, as returned by :map:`mosse`
+        or :map:`imosse`.
+    B : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The current auto spectral energy ``sXX``, as returned by :map:`mosse`
+        or :map:`imosse`.
     X : ``(n_images, n_channels, image_h, image_w)`` `ndarray`
         The training images (patches).
     y : ``(1, response_h, response_w)`` `ndarray`
@@ -144,12 +145,13 @@ def imosse(
     f : ``(1, response_h, response_w)`` `ndarray`
         Minimum Output Sum od Squared Errors (MOSSE) filter associated to
         the training images.
-    sXY : ``(N,)`` `ndarray`
-        The auto-correlation array, where
-        ``N = (image_h+response_h-1) * (image_w+response_w-1) * n_channels``.
-    sXX : ``(N, N)`` `ndarray`
-        The cross-correlation array, where
-        ``N = (image_h+response_h-1) * (image_w+response_w-1) * n_channels``.
+    sXY : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The cross spectral energy ``sum_n conj(X_n) Y`` at every frequency,
+        where ``ext_h = image_h + response_h - 1`` and
+        ``ext_w = image_w + response_w - 1``.
+    sXX : ``(n_channels, ext_h, ext_w)`` `ndarray`
+        The auto spectral energy ``sum_n conj(X_n) X_n`` of each channel at
+        every frequency.
 
     References
     ----------
