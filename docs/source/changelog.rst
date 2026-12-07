@@ -371,6 +371,7 @@ types. Nothing changes when the code runs.
 
 Github Pull Requests
 ....................
+- `#197`_ ``menpofit.morphable_model`` (the ``3d`` extra): the camera derivatives for fitting 3D Morphable Models (@patricksnape)
 - `#196`_ The reference shape is the Procrustes mean of the training shapes (@patricksnape)
 - `#195`_ Points and boxes go to dlib rounded, not truncated (@patricksnape)
 - `#194`_ A Lucas-Kanade fit's costs are those of its shapes; correlation costs fall to 0 (@patricksnape)
@@ -475,4 +476,5 @@ Github Pull Requests
 .. _#193: https://github.com/menpo/menpofit/pull/193
 .. _#194: https://github.com/menpo/menpofit/pull/194
 .. _#195: https://github.com/menpo/menpofit/pull/195
+.. _#197: https://github.com/menpo/menpofit/pull/197
 .. _#196: https://github.com/menpo/menpofit/pull/196
