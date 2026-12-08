@@ -8,17 +8,14 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 
-pytest.importorskip("menpo3d")
-pytest.importorskip("cv2")
-
-from menpofit.morphable_model import (  # noqa: E402
+from menpofit.morphable_model import (
     MorphableModelFitter,
     MorphableModelResult,
     ProjectOutForwardAdditive,
     SimultaneousForwardAdditive,
 )
-from menpofit.morphable_model.algorithm import system  # noqa: E402
-from menpofit.morphable_model.test.lk_test import (  # noqa: E402
+from menpofit.morphable_model.algorithm import system
+from menpofit.morphable_model.test.lk_test import (
     make_camera,
     make_model,
     render,
