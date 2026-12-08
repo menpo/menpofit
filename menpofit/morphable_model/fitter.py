@@ -199,6 +199,7 @@ def _rescaled_camera(camera: OrthographicCamera, factor: float) -> OrthographicC
     camera = camera.copy()
     projection = camera.projection_transform
     projection.focal_length = projection.focal_length * factor
+    projection.principal_point = projection.principal_point * factor
     projection.height = projection.height * factor
     projection.width = projection.width * factor
     return camera
