@@ -1,5 +1,8 @@
-from inspect import isclass, isfunction, ismodule
 from functools import partial
+from inspect import isclass, isfunction, ismodule
+from pathlib import Path
+
+import menpofit
 
 is_func_or_partial = lambda f: isfunction(f) or isinstance(f, partial)
 
@@ -75,9 +78,6 @@ def generate_function_rst(module_name, function_name, module, package_name):
 
 
 if __name__ == '__main__':
-    from pathlib import Path
-    import menpofit
-
     path = Path(__file__).parent / 'source' / 'api'
     print('Writing to {}'.format(path))
 
