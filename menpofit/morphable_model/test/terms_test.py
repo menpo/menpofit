@@ -9,25 +9,23 @@ from menpo.shape import TriMesh
 from menpo.transform import Rotation, Translation
 from numpy.testing import assert_allclose
 
-pytest.importorskip("menpo3d")
+from menpo.feature import gradient
+from menpo.model import PCAModel, PCAVectorModel
+from menpo3d.camera import PerspectiveCamera, PerspectiveProjection
 
-from menpo.feature import gradient  # noqa: E402
-from menpo.model import PCAModel, PCAVectorModel  # noqa: E402
-from menpo3d.camera import PerspectiveCamera, PerspectiveProjection  # noqa: E402
-
-from menpofit.morphable_model.algorithm.sampling import (  # noqa: E402
+from menpofit.morphable_model.algorithm.sampling import (
     SurfaceSamples,
     shape_basis_at,
     texture_at,
     visible_samples,
 )
-from menpofit.morphable_model.algorithm.system import NormalEquations  # noqa: E402
-from menpofit.morphable_model.algorithm.terms import (  # noqa: E402
+from menpofit.morphable_model.algorithm.system import NormalEquations
+from menpofit.morphable_model.algorithm.terms import (
     ProjectOut,
     data_term,
     landmark_term,
 )
-from menpofit.morphable_model.derivatives import (  # noqa: E402
+from menpofit.morphable_model.derivatives import (
     n_camera_parameters,
     update_camera,
 )
