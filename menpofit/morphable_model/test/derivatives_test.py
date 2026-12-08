@@ -7,16 +7,14 @@ import pytest
 from menpo.transform import Rotation, Translation
 from numpy.testing import assert_allclose
 
-pytest.importorskip("menpo3d")
-
-from menpo3d.camera import (  # noqa: E402
+from menpo3d.camera import (
     OrthographicCamera,
     OrthographicProjection,
     PerspectiveCamera,
     PerspectiveProjection,
 )
 
-from menpofit.morphable_model.derivatives import (  # noqa: E402
+from menpofit.morphable_model.derivatives import (
     d_projection_d_camera_parameters,
     d_projection_d_shape_parameters,
     n_camera_parameters,
