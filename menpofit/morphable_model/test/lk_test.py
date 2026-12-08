@@ -9,23 +9,21 @@ from menpo.shape import ColouredTriMesh, PointCloud, TriMesh
 from menpo.transform import Rotation, Translation
 from numpy.testing import assert_allclose
 
-pytest.importorskip("menpo3d")
-
-from menpo.feature import no_op  # noqa: E402
-from menpo.model import PCAModel, PCAVectorModel  # noqa: E402
-from menpo3d.camera import PerspectiveCamera, PerspectiveProjection  # noqa: E402
-from menpo3d.morphablemodel import ColouredMorphableModel  # noqa: E402
-from menpo3d.rasterize.base import (  # noqa: E402
+from menpo.feature import no_op
+from menpo.model import PCAModel, PCAVectorModel
+from menpo3d.camera import PerspectiveCamera, PerspectiveProjection
+from menpo3d.morphablemodel import ColouredMorphableModel
+from menpo3d.rasterize.base import (
     rasterize_mesh_from_barycentric_coordinate_images,
 )
-from menpo3d.rasterize.cpu import rasterize_barycentric_coordinate_images  # noqa: E402
+from menpo3d.rasterize.cpu import rasterize_barycentric_coordinate_images
 
-from menpofit.morphable_model.algorithm.lk import (  # noqa: E402
+from menpofit.morphable_model.algorithm.lk import (
     ProjectOutForwardAdditive,
     SimultaneousForwardAdditive,
 )
-from menpofit.morphable_model.algorithm.system import NormalEquations  # noqa: E402
-from menpofit.morphable_model.derivatives import update_camera  # noqa: E402
+from menpofit.morphable_model.algorithm.system import NormalEquations
+from menpofit.morphable_model.derivatives import update_camera
 
 IMAGE_SHAPE = (100, 100)
 
