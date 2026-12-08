@@ -8,9 +8,7 @@ from menpo.image import Image
 from menpo.shape import TriMesh
 from numpy.testing import assert_allclose
 
-pytest.importorskip("menpo3d")
-
-from menpofit.morphable_model.texture import (  # noqa: E402
+from menpofit.morphable_model.texture import (
     build_texture_model,
     sample_vertex_features,
     vertex_visibility,
