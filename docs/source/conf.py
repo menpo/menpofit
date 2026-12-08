@@ -37,6 +37,7 @@ extensions = [
     "sphinx.ext.autosummary",
     "sphinx.ext.napoleon",
     "sphinx.ext.graphviz",
+    "sphinx.ext.intersphinx",
     "sphinxext.ref_prettify",
     "sphinxext.theme_hack",
     "sphinxmapxrefrole",
@@ -46,6 +47,11 @@ extensions = [
 from xref_map import xref_map
 
 xref_mapping_dict = xref_map
+
+# the classes of menpo that menpofit builds on link to menpo's own documentation
+intersphinx_mapping = {
+    "menpo": ("https://menpo.readthedocs.io/en/stable/", None),
+}
 
 # diagrams (graphviz directives) as SVG, which stay sharp at any width; needs `dot`
 graphviz_output_format = "svg"
@@ -75,6 +81,9 @@ master_doc = "index"
 
 # Sort attributes by type (functions separate from properties)
 autodoc_member_order = "groupwise"
+
+# the "References" sections of the docstrings are footnotes that the text does not cite
+suppress_warnings = ["ref.footnote"]
 
 # General information about the project.
 project = u"MenpoFit"

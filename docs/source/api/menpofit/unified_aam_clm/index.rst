@@ -1,7 +1,7 @@
 .. _api-unified_aam_clm-index:
 
 :mod:`menpofit.unified_aam_clm`
-===================
+===============================
 
 Unified Active Appearance Model and Constrained Local Model
 -----------------------------------------------------------

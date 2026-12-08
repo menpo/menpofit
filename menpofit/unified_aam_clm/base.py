@@ -48,7 +48,7 @@ def fsmooth(
 class UnifiedAAMCLM(object):
     r"""
     Class for training a multi-scale unified holistic AAM and CLM as
-    presented in [1].
+    presented in [1]_.
     Please see the references for AAMs and CLMs in their respective
     base classes.
 

@@ -99,7 +99,7 @@ class DlibERT(MultiScaleNonParametricFitter):
         Similarly, setting the padding to -0.2 would cause it to sample from
         a box 0.6x0.6 in size. If `list`, it must specify a value per scale.
     n_pixel_pairs : `int` or `list` of `int`, optional
-        `P` parameter from [1]. At each level of the cascade we randomly sample
+        `P` parameter from [1]_. At each level of the cascade we randomly sample
         pixels from the image. These pixels are used to generate features for
         the random trees. So in general larger settings of this parameter
         give better accuracy but make the algorithm run slower. If `list`, it
@@ -112,13 +112,13 @@ class DlibERT(MultiScaleNonParametricFitter):
         particular, smaller values will make the algorithm prefer to select
         pixels close together and larger values will make it care less about
         picking nearby pixel pairs. Note that this is the inverse of how it is
-        defined in [1]. For this object, you should think of
+        defined in [1]_. For this object, you should think of
         `distance_prior_weighting` as "the fraction of the bounding box will
         we traverse to find a neighboring pixel".  Nominally, this is
         normalized between 0 and 1.  So reasonable settings are values in the
         range (0, 1). If `list`, it must specify a value per scale.
     regularisation_weight : `float` or `list` of `float`, optional
-        Boosting regularization parameter - `nu` from [1]. Larger values may
+        Boosting regularization parameter - `nu` from [1]_. Larger values may
         cause overfitting but improve performance on training data. If `list`,
         it must specify a value per scale.
     n_split_tests : `int` or `list` of `int`, optional
@@ -126,15 +126,15 @@ class DlibERT(MultiScaleNonParametricFitter):
         possible split features at each node and pick the one that gives the
         best split.  Larger values of this parameter will usually give more
         accurate outputs but take longer to train. It is equivalent of `S`
-        from [1]. If `list`, it must specify a value per scale.
+        from [1]_. If `list`, it must specify a value per scale.
     n_trees : `int` or `list` of `int`, optional
         Number of trees created for each cascade. The total number of trees
         in the learned model is equal n_trees * n_tree_levels. Equivalent to
-        `K` from [1]. If `list`, it must specify a value per scale.
+        `K` from [1]_. If `list`, it must specify a value per scale.
     n_tree_levels : `int` or `list` of `int`, optional
         The number of levels in the tree (depth of tree). In particular,
         there are pow(2, n_tree_levels) leaves in each tree. Equivalent to
-        `F` from [1]. If `list`, it must specify a value per scale.
+        `F` from [1]_. If `list`, it must specify a value per scale.
     verbose : `bool`, optional
         If ``True``, then the progress of building ERT will be printed.
 
