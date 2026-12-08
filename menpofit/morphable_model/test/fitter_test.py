@@ -237,15 +237,25 @@ def test_a_rescaled_camera_projects_into_the_rescaled_image() -> None:
     from menpofit.morphable_model.fitter import _rescaled_camera
 
     rs = np.random.RandomState(0)
-    projection = PerspectiveProjection(500.0, (240, 320), principal_point=(100.0, 170.0))
-    camera = PerspectiveCamera(Rotation(np.eye(3)), Translation([0.0, 0.0, 10.0]), projection)
+    projection = PerspectiveProjection(
+        500.0, (240, 320), principal_point=(100.0, 170.0)
+    )
+    camera = PerspectiveCamera(
+        Rotation(np.eye(3)), Translation([0.0, 0.0, 10.0]), projection
+    )
     points = PointCloud(rs.randn(20, 3))
     for factor in (0.5, 2.5):
         rescaled = _rescaled_camera(camera, factor)
         # (row, column) scale; the depth, the third column, does not
         assert_allclose(
-            rescaled.apply(points).points[:, :2], factor * camera.apply(points).points[:, :2], rtol=1e-12
+            rescaled.apply(points).points[:, :2],
+            factor * camera.apply(points).points[:, :2],
+            rtol=1e-12,
         )
-        assert_allclose(rescaled.apply(points).points[:, 2], camera.apply(points).points[:, 2], rtol=1e-12)
+        assert_allclose(
+            rescaled.apply(points).points[:, 2],
+            camera.apply(points).points[:, 2],
+            rtol=1e-12,
+        )
     # the camera it was given is unchanged
     assert_allclose(camera.projection_transform.principal_point, [100.0, 170.0])
