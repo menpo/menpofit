@@ -72,6 +72,7 @@ xref_map = {
 'ModifiedAlternatingForwardCompositional': ('class', 'menpofit.aam.ModifiedAlternatingForwardCompositional'),
 'ModifiedAlternatingInverseCompositional': ('class', 'menpofit.aam.ModifiedAlternatingInverseCompositional'),
 'MorphableModelFitter': ('class', 'menpofit.morphable_model.MorphableModelFitter'),
+'MorphableModelFitterResult': ('class', 'menpofit.morphable_model.MorphableModelFitterResult'),
 'MorphableModelLucasKanade': ('class', 'menpofit.morphable_model.algorithm.lk.MorphableModelLucasKanade'),
 'MorphableModelResult': ('class', 'menpofit.morphable_model.MorphableModelResult'),
 'mosse': ('function', 'menpofit.math.mosse'),

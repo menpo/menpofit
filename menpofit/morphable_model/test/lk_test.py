@@ -144,7 +144,10 @@ def test_a_fit_recovers_the_shape_and_the_camera(
         **kwargs,
     )
     result = alg.run(
-        problem["image"], problem["start"], problem["landmarks"], max_iters=8
+        problem["image"],
+        problem["landmarks"],
+        max_iters=8,
+        initial_camera=problem["start"],
     )
     assert landmark_error(result, problem["landmarks"], 0) > 1
     assert landmark_error(result, problem["landmarks"]) < 0.05
@@ -157,14 +160,25 @@ def test_a_fit_recovers_the_shape_and_the_camera(
 def test_the_texture_alone_moves_the_fit_towards_the_answer(
     problem: dict[str, Any],
 ) -> None:
-    # no landmarks: only the image term (and a weak prior) drives the fit
+    # no landmark term: only the image term (and a weak prior) drives the fit
     alg = ProjectOutForwardAdditive(
-        problem["model"], n_samples=None, shape_prior_weight=1e-6, eps=0
+        problem["model"],
+        n_samples=None,
+        landmarks_weight=0.0,
+        shape_prior_weight=1e-6,
+        eps=0,
     )
-    result = alg.run(problem["image"], problem["start"], None, max_iters=10)
+    result = alg.run(
+        problem["image"],
+        problem["landmarks"],
+        max_iters=10,
+        return_costs=True,
+        initial_camera=problem["start"],
+    )
     assert landmark_error(result, problem["landmarks"]) < 0.25 * landmark_error(
         result, problem["landmarks"], 0
     )
+    assert result.costs is not None and result.cost_terms is not None
     assert result.costs[-1] < 0.25 * result.costs[0]
     assert set(result.cost_terms[0]) == {"texture", "shape_prior"}
 
@@ -172,9 +186,14 @@ def test_the_texture_alone_moves_the_fit_towards_the_answer(
 def test_the_result_records_every_iteration(problem: dict[str, Any]) -> None:
     alg = SimultaneousForwardAdditive(problem["model"], n_samples=300, eps=0)
     result = alg.run(
-        problem["image"], problem["start"], problem["landmarks"], max_iters=3
+        problem["image"],
+        problem["landmarks"],
+        max_iters=3,
+        return_costs=True,
+        initial_camera=problem["start"],
     )
     assert result.n_iters == 3
+    assert result.costs is not None and result.cost_terms is not None
     assert (
         len(result.shape_parameters)
         == len(result.cameras)
@@ -193,7 +212,10 @@ def test_the_result_records_every_iteration(problem: dict[str, Any]) -> None:
     assert result.final_mesh.n_points == problem["model"].shape_model.mean().n_points
     # the same seed draws the same points: the same fit
     again = alg.run(
-        problem["image"], problem["start"], problem["landmarks"], max_iters=3
+        problem["image"],
+        problem["landmarks"],
+        max_iters=3,
+        initial_camera=problem["start"],
     )
     assert_allclose(again.shape_parameters[-1], result.shape_parameters[-1])
 
@@ -201,17 +223,55 @@ def test_the_result_records_every_iteration(problem: dict[str, Any]) -> None:
 def test_a_fit_stops_when_the_landmarks_stop_moving(problem: dict[str, Any]) -> None:
     alg = ProjectOutForwardAdditive(problem["model"], n_samples=None, eps=0.5)
     result = alg.run(
-        problem["image"], problem["start"], problem["landmarks"], max_iters=20
+        problem["image"],
+        problem["landmarks"],
+        max_iters=20,
+        return_costs=True,
+        initial_camera=problem["start"],
     )
     assert result.n_iters < 20
-    assert len(result.costs) == result.n_iters + 1
+    assert result.costs is not None and len(result.costs) == result.n_iters + 1
 
 
 def test_the_image_must_have_the_texture_channels(problem: dict[str, Any]) -> None:
     alg = ProjectOutForwardAdditive(problem["model"])
     with pytest.raises(ValueError):
         alg.run(
-            Image(np.zeros((1,) + IMAGE_SHAPE)), problem["start"], problem["landmarks"]
+            Image(np.zeros((1,) + IMAGE_SHAPE)),
+            problem["landmarks"],
+            initial_camera=problem["start"],
+        )
+
+
+def test_costs_come_only_when_asked_for(problem: dict[str, Any]) -> None:
+    # as menpofit's other fitters: return_costs
+    alg = ProjectOutForwardAdditive(problem["model"], n_samples=200, eps=0)
+    result = alg.run(
+        problem["image"],
+        problem["landmarks"],
+        max_iters=2,
+        initial_camera=problem["start"],
+    )
+    assert result.costs is None and result.cost_terms is None
+    assert len(result.shape_parameters) == 3
+
+
+def test_the_initial_camera_is_estimated_from_the_landmarks(
+    problem: dict[str, Any],
+) -> None:
+    alg = ProjectOutForwardAdditive(problem["model"], n_samples=200, eps=0)
+    f = problem["camera"].projection_transform.focal_length
+    result = alg.run(
+        problem["image"], problem["landmarks"], max_iters=0, focal_length=f
+    )
+    expected = alg.initial_camera(IMAGE_SHAPE, problem["landmarks"], f)
+    assert_allclose(result.initial_camera.as_vector(), expected.as_vector())
+    with pytest.raises(ValueError):
+        alg.run(
+            problem["image"],
+            problem["landmarks"],
+            initial_camera=problem["start"],
+            focal_length=f,
         )
 
 

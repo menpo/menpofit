@@ -8,15 +8,18 @@ Fitting 3D Morphable Models to images. Needs menpo3d: install
 
 Fitter
 ------
-Fits the model to an image from the image's landmarks: the camera from the
-landmarks, then the shape, the camera (and its focal length, unless it is
-given) and, for the simultaneous algorithm, the texture.
+Fits the model to an image as an AAM fitter does: the image is brought to the
+model's scale and features, the fit runs there, and the result is mapped back
+to the image. From the image's landmarks: the camera from the landmarks, then
+the shape, the camera (and its focal length, unless it is given) and, for the
+simultaneous algorithm, the texture.
 
 .. toctree::
     :maxdepth: 1
 
     MorphableModelFitter
-    MorphableModelResult
+    MorphableModelFitterResult
+    images
 
 Algorithms
 ----------
@@ -29,6 +32,7 @@ from itwmm (Booth et al., TPAMI 2018).
     ProjectOutForwardAdditive
     SimultaneousForwardAdditive
     MorphableModelLucasKanade
+    MorphableModelResult
 
 Camera derivatives
 ------------------

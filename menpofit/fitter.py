@@ -367,6 +367,25 @@ class MultiScaleNonParametricFitter(object):
         """
         return list(self._holistic_features)
 
+    def _rescale_to_reference(self, image: Image, group: str) -> Image:
+        r"""The image rescaled so that its landmarks ``group`` are at the scale of the fitter's models.
+
+        By default the landmarks are rescaled to the reference shape.
+
+        Parameters
+        ----------
+        image : `menpo.image.Image` or subclass
+            The image, with the landmarks.
+        group : `str`
+            The landmark group to rescale by.
+
+        Returns
+        -------
+        rescaled : `menpo.image.Image` or subclass
+        """
+        assert self.reference_shape is not None  # set by training
+        return image.rescale_to_pointcloud(self.reference_shape, group=group)
+
     def _prepare_image(
         self,
         image: Image | MaskedImage,
@@ -424,10 +443,7 @@ class MultiScaleNonParametricFitter(object):
 
         # Rescale image wrt the scale factor between reference_shape and
         # initial_shape
-        assert self.reference_shape is not None  # set by training
-        tmp_image = image.rescale_to_pointcloud(
-            self.reference_shape, group="__initial_shape"
-        )
+        tmp_image = self._rescale_to_reference(image, "__initial_shape")
 
         # For each scale:
         #     1. Compute features
