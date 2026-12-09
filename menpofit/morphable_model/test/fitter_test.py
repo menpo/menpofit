@@ -59,7 +59,7 @@ def test_a_fit_from_the_landmarks_with_the_focal_length_known(
     )
     assert isinstance(result, MorphableModelFitterResult)
     assert not result.diverged
-    assert result.final_camera.projection_transform.focal_length == f
+    assert result.final_camera.projection_transform.focal_length == pytest.approx(f)
     assert_allclose(result.shape_parameters[-1], TRUE_W, atol=0.01)
     assert (
         np.linalg.norm(
@@ -76,7 +76,8 @@ def test_a_fit_from_the_landmarks_optimises_an_unknown_focal_length(
     result = fitter(problem).fit_from_shape(
         problem["image"], problem["landmarks"], max_iters=30
     )
-    assert result.initial_camera.projection_transform.focal_length == 100
+    # (mapped back to the image by a transform estimated from the landmarks: 1 to rounding)
+    assert result.initial_camera.projection_transform.focal_length == pytest.approx(100)
     f = result.final_camera.projection_transform.focal_length
     assert f == pytest.approx(
         problem["camera"].projection_transform.focal_length, rel=0.1
