@@ -54,10 +54,8 @@ def _interface(use_procrustes, weight=2.0):
 
 
 def _gradient(interface):
-    # the Gauss-Newton gradient of the deformation term: w U^T Q_d (s - s_d)
-    U = interface.ds_dp_vectorized()
-    residual = interface.deformation_residual()
-    return interface.weight * U.T.dot(interface.Q_d().dot(residual))
+    # the gradient of the deformation term that the algorithms use
+    return interface.deformation_gradient_matrix().dot(interface.deformation_residual())
 
 
 @pytest.mark.parametrize("use_procrustes", [False, True])
@@ -83,13 +81,12 @@ def test_deformation_gradient_is_half_the_derivative_of_the_reported_cost(
     transform = interface.transform
     # at the mean of the shape model, where U_S is the jacobian of the shape
     p0 = transform.as_vector().copy()
-    # the cost is quadratic in the (linear) non-rigid parameters; in the image frame
-    # the similarity parameters act through the same fixed basis at p0
-    first = 4 if use_procrustes else 0
+    # every parameter, the similarity's included: in the aligned frame the cost
+    # does not depend on them, so their gradient is zero
     gradient = _gradient(interface)
     numerical = np.zeros_like(p0)
     h = 1e-4
-    for i in range(first, p0.size):
+    for i in range(p0.size):
         costs = []
         for step in (h, -h):
             p = p0.copy()
@@ -98,4 +95,16 @@ def test_deformation_gradient_is_half_the_derivative_of_the_reported_cost(
             costs.append(interface.deformation_cost(interface.deformation_residual()))
         numerical[i] = (costs[0] - costs[1]) / (2 * h)
     transform._from_vector_inplace(p0)
-    assert np.allclose(numerical[first:], 2 * gradient[first:], rtol=1e-5, atol=1e-6)
+    assert np.allclose(numerical, 2 * gradient, rtol=1e-5, atol=1e-6)
+
+
+def test_deformation_gradient_of_the_similarity_is_zero_in_the_aligned_frame():
+    interface = _interface(use_procrustes=True)
+    transform = interface.transform
+    p = transform.as_vector().copy()
+    # away from the deformation mean, where the residual is not zero
+    p[4:] += 0.5
+    transform._from_vector_inplace(p)
+    gradient = _gradient(interface)
+    assert np.abs(gradient[4:]).max() > 0
+    assert np.all(gradient[:4] == 0)
