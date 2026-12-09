@@ -11,7 +11,7 @@ try:
         SimultaneousForwardAdditive,
     )
     from .fitter import MorphableModelFitter
-    from .result import MorphableModelResult
+    from .result import MorphableModelFitterResult, MorphableModelResult
 except ModuleNotFoundError as e:  # pragma: no cover - depends on the environment
     # without the 3d extra nothing is imported here; any other missing module is an error
     if (e.name or "").split(".")[0] not in ("menpo3d", "cv2"):

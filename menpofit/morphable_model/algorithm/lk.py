@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from menpo.feature import gradient
 from menpo.model import PCAModel
+from menpo.shape import PointCloud
 from menpo3d.camera import PerspectiveCamera
 
 from menpofit.morphable_model.algorithm.sampling import (
@@ -45,7 +46,6 @@ from menpofit.morphable_model.result import MorphableModelResult
 
 if TYPE_CHECKING:
     from menpo.image import Image
-    from menpo.shape import PointCloud
     from menpo3d.camera import OrthographicCamera
     from menpo3d.morphablemodel import ColouredMorphableModel
     from numpy.typing import NDArray
@@ -76,8 +76,6 @@ class MorphableModelLucasKanade:
         :math:`c_p`, the weight of the prior on the shape model's normalised
         weights, or one per component (for instance, identity and expression
         components weighted differently).
-    with_focal_length : `bool`, optional
-        Whether the camera's focal length is optimised.
     eps : `float`, optional
         The fit stops when the projected landmarks move less than this, in
         pixels on average, in an iteration.
@@ -92,7 +90,6 @@ class MorphableModelLucasKanade:
         data_weight: float = 3.0,
         landmarks_weight: float = 1.0,
         shape_prior_weight: float | NDArray[Any] = 1.0,
-        with_focal_length: bool = False,
         eps: float = 1e-3,
         seed: int | None = 0,
     ) -> None:
@@ -108,7 +105,6 @@ class MorphableModelLucasKanade:
         self.data_weight = data_weight
         self.landmarks_weight = landmarks_weight
         self.shape_prior_weight = shape_prior_weight
-        self.with_focal_length = with_focal_length
         self.eps = eps
         self.seed = seed
         self.landmark_samples = SurfaceSamples.at_vertices(
@@ -133,10 +129,12 @@ class MorphableModelLucasKanade:
     ) -> float:
         raise NotImplementedError
 
-    def _blocks(self, camera: OrthographicCamera) -> dict[str, int]:
+    def _blocks(
+        self, camera: OrthographicCamera, with_focal_length: bool
+    ) -> dict[str, int]:
         return {
             "shape": self.n_shape,
-            "camera": n_camera_parameters(camera, self.with_focal_length),
+            "camera": n_camera_parameters(camera, with_focal_length),
         }
 
     def _system(
@@ -148,9 +146,10 @@ class MorphableModelLucasKanade:
         camera: OrthographicCamera,
         texture: NDArray[Any] | None,
         rng: np.random.Generator,
+        with_focal_length: bool,
     ) -> tuple[NormalEquations, dict[str, float]]:
         # the system linearised at the current parameters, and its cost by term
-        system = NormalEquations(self._blocks(camera))
+        system = NormalEquations(self._blocks(camera, with_focal_length))
         terms: dict[str, float] = {}
         instance = self.shape_model.instance(shape, normalized_weights=True)
         in_view = camera.view_transform.apply(instance.points)
@@ -168,7 +167,7 @@ class MorphableModelLucasKanade:
                 t_mean,
                 image,
                 image_gradient,
-                self.with_focal_length,
+                with_focal_length,
             )
             terms["texture"] = self._add_texture(system, r, J, t_basis, texture)
         if landmarks is not None and self.landmarks_weight > 0:
@@ -180,7 +179,7 @@ class MorphableModelLucasKanade:
                     self.landmark_samples.interpolate(in_view),
                     self.landmark_basis,
                     landmarks,
-                    self.with_focal_length,
+                    with_focal_length,
                 ),
             )
             terms["landmarks"] = system.cost - before
@@ -198,39 +197,100 @@ class MorphableModelLucasKanade:
     ) -> None:
         raise NotImplementedError
 
+    def initial_camera(
+        self,
+        image_shape: tuple[int, int],
+        landmarks: PointCloud,
+        focal_length: float | None = None,
+        shape_parameters: NDArray[Any] | None = None,
+    ) -> PerspectiveCamera:
+        r"""The camera that projects the model's landmarks onto the given ones (by PnP).
+
+        Parameters
+        ----------
+        image_shape : ``(height, width)``
+            The image's shape.
+        landmarks : `menpo.shape.PointCloud`
+            The image's landmarks, (row, column), one per model landmark.
+        focal_length : `float` or ``None``, optional
+            The focal length, in pixels; ``None`` is the image's larger side.
+        shape_parameters : ``(n_shape,)`` `ndarray` or ``None``, optional
+            The shape model's normalised weights of the shape whose landmarks
+            are projected; the mean shape if ``None``.
+
+        Returns
+        -------
+        camera : `menpo3d.camera.PerspectiveCamera`
+        """
+        if focal_length is None:
+            focal_length = float(max(image_shape))
+        shape = (
+            self.shape_model.mean()
+            if shape_parameters is None
+            else self.shape_model.instance(shape_parameters, normalized_weights=True)
+        )
+        points = shape.points[self.model.model_landmarks_index]
+        return PerspectiveCamera.init_from_2d_projected_shape(
+            PointCloud(points), landmarks, image_shape, focal_length=focal_length
+        )
+
     def run(
         self,
         image: Image,
-        initial_camera: OrthographicCamera,
-        landmarks: PointCloud | None = None,
-        initial_shape_parameters: NDArray[Any] | None = None,
-        max_iters: int = 10,
+        initial_shape: PointCloud,
         gt_shape: PointCloud | None = None,
+        max_iters: int = 20,
+        return_costs: bool = False,
+        initial_camera: OrthographicCamera | None = None,
+        focal_length: float | None = None,
+        optimise_focal_length: bool | None = None,
+        initial_shape_parameters: NDArray[Any] | None = None,
+        fit_landmarks: bool = True,
     ) -> MorphableModelResult:
-        r"""Fit the model to an image.
+        r"""Fit the model to an image, from the image's landmarks.
 
-        The fit stops after ``max_iters`` iterations, when the projected
-        landmarks move less than ``eps`` in an iteration, or when a step would
-        put a vertex behind a perspective camera or make the model not finite
-        (the result is then marked ``diverged`` and ends before that step).
+        The landmarks give the initial camera (by PnP, unless
+        ``initial_camera`` is given) and are the landmark term's target. The
+        fit stops after ``max_iters`` iterations, when the projected landmarks
+        move less than ``eps`` in an iteration, or when a step would put a
+        vertex behind a perspective camera or make the model not finite (the
+        result is then marked ``diverged`` and ends before that step).
 
         Parameters
         ----------
         image : `menpo.image.Image`
-            The image, with as many channels as the texture model.
-        initial_camera : `menpo3d.camera.OrthographicCamera`
-            The camera to start from (for example, estimated from the
-            landmarks).
-        landmarks : `menpo.shape.PointCloud` or ``None``, optional
-            The image's landmarks, (row, column), one per model landmark; if
-            ``None``, the landmark term is left out.
+            The image, with as many channels as the texture model (in its
+            features, at the model's scale).
+        initial_shape : `menpo.shape.PointCloud`
+            The image's landmarks, (row, column), one per model landmark.
+        gt_shape : `menpo.shape.PointCloud` or ``None``, optional
+            The image's true landmarks, for the result's landmark errors.
+        max_iters : `int`, optional
+            The most iterations.
+        return_costs : `bool`, optional
+            Whether the result has the cost of each iteration's parameters,
+            and its terms. They come with each step, but the cost of the last
+            parameters takes one more evaluation.
+        initial_camera : `menpo3d.camera.OrthographicCamera` or ``None``, optional
+            The camera to start from; ``None`` estimates it from the landmarks
+            (:meth:`initial_camera`).
+        focal_length : `float` or ``None``, optional
+            The focal length of the estimated initial camera, in pixels, if
+            known; ``None`` starts from the image's larger side.
+        optimise_focal_length : `bool` or ``None``, optional
+            Whether to optimise the focal length. ``None`` optimises it if the
+            camera is estimated without a known focal length. In the
+            known-answer tests, optimising it from the image's larger side
+            recovered the true focal length to about 10%, and from a much
+            larger start it ran away (the focal length and the depth then
+            trade off almost freely).
         initial_shape_parameters : ``(n_shape,)`` `ndarray` or ``None``, optional
             The shape model's normalised weights to start from; the mean shape
             if ``None``.
-        max_iters : `int`, optional
-            The most iterations.
-        gt_shape : `menpo.shape.PointCloud` or ``None``, optional
-            The image's true landmarks, for the result's landmark errors.
+        fit_landmarks : `bool`, optional
+            Whether the landmarks are the landmark term's target; if not, they
+            only give the initial camera (as an initial shape estimated from a
+            bounding box does) and the landmark term is left out.
 
         Returns
         -------
@@ -240,15 +300,27 @@ class MorphableModelLucasKanade:
             raise ValueError(
                 f"The model's texture has {self.model.n_channels} channels, the image {image.n_channels}"
             )
-        target = None if landmarks is None else landmarks.points
-        rng = np.random.default_rng(self.seed)
-        image_gradient = gradient(image)
+        if initial_camera is not None and focal_length is not None:
+            raise ValueError(
+                "focal_length is that of the estimated camera: give one or the other"
+            )
+        if optimise_focal_length is None:
+            optimise_focal_length = initial_camera is None and focal_length is None
         shape = (
             np.zeros(self.n_shape)
             if initial_shape_parameters is None
             else np.array(initial_shape_parameters, dtype=float)
         )
-        camera = initial_camera
+        camera = (
+            self.initial_camera(
+                (image.shape[0], image.shape[1]), initial_shape, focal_length, shape
+            )
+            if initial_camera is None
+            else initial_camera
+        )
+        target = initial_shape.points if fit_landmarks else None
+        rng = np.random.default_rng(self.seed)
+        image_gradient = gradient(image)
         texture = self._texture_parameters()
         shapes, cameras = [shape], [camera]
         textures = None if texture is None else [texture]
@@ -257,13 +329,20 @@ class MorphableModelLucasKanade:
         diverged = False
         for _ in range(max_iters):
             system, terms = self._system(
-                image, image_gradient, target, shape, camera, texture, rng
+                image,
+                image_gradient,
+                target,
+                shape,
+                camera,
+                texture,
+                rng,
+                optimise_focal_length,
             )
             costs.append(system.cost)
             cost_terms.append(terms)
             step = system.solve()
             new_shape = shape + step["shape"]
-            new_camera = update_camera(camera, step["camera"], self.with_focal_length)
+            new_camera = update_camera(camera, step["camera"], optimise_focal_length)
             if not self._in_front_of_the_camera(new_shape, new_camera):
                 diverged = True
                 break
@@ -280,10 +359,17 @@ class MorphableModelLucasKanade:
                 textures.append(texture)
             if moved < self.eps:
                 break
-        if not diverged:
+        if return_costs and not diverged:
             # the cost of the parameters the fit ends with
             system, terms = self._system(
-                image, image_gradient, target, shape, camera, texture, rng
+                image,
+                image_gradient,
+                target,
+                shape,
+                camera,
+                texture,
+                rng,
+                optimise_focal_length,
             )
             costs.append(system.cost)
             cost_terms.append(terms)
@@ -291,12 +377,12 @@ class MorphableModelLucasKanade:
             model=self.model,
             shape_parameters=shapes,
             cameras=cameras,
-            costs=costs,
-            cost_terms=cost_terms,
+            costs=costs if return_costs else None,
+            cost_terms=cost_terms if return_costs else None,
             texture_parameters=textures,
             diverged=diverged,
             image=image,
-            initial_shape=landmarks,
+            initial_shape=initial_shape,
             gt_shape=gt_shape,
         )
 
@@ -372,9 +458,11 @@ class SimultaneousForwardAdditive(MorphableModelLucasKanade):
         super().__init__(model, **kwargs)
         self.texture_prior_weight = texture_prior_weight
 
-    def _blocks(self, camera: OrthographicCamera) -> dict[str, int]:
+    def _blocks(
+        self, camera: OrthographicCamera, with_focal_length: bool
+    ) -> dict[str, int]:
         return {
-            **super()._blocks(camera),
+            **super()._blocks(camera, with_focal_length),
             "texture": self.model.texture_model.n_components,
         }
 
