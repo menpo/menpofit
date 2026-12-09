@@ -353,7 +353,8 @@ Cascades trained with these perturbations change too.
 **APS** (`#180`_). The Gauss-Newton algorithms used ``w U^T Q_d U p`` as the gradient of the deformation prior,
 which is right only if ``U p`` is the shape's offset from the deformation model's mean. Without Procrustes the
 prior's minimum was a shape collapsed to a point. The gradient is now ``w U^T Q_d (s - s_d)``, in the deformation
-model's frame, and the reported cost is the one optimised.
+model's frame, and the reported cost is the one optimised. With Procrustes (the default) that frame has no
+similarity, so the prior has no gradient on the similarity parameters (`#206`_).
 
 **Unified AAM-CLM** (`#181`_, `#182`_). Project-out solved with ``H_aam + H_clm``, ignoring ``a``, so both
 algorithms now take their step from one cost, ``a/sigma^2 |P e_aam|^2 + (1 - a)/rho^2 |e_clm|^2`` (plus the prior),
@@ -413,6 +414,7 @@ types. Nothing changes when the code runs.
 
 Github Pull Requests
 ....................
+- `#206`_ APS: no deformation-prior gradient on the similarity in the aligned frame (@patricksnape)
 - `#204`_ The docs build without a warning, and CI fails on any (@patricksnape)
 - `#203`_ Module-level imports go at the top of the file (ruff E402) (@patricksnape)
 - `#202`_ ``statistics_table`` rounds its values instead of setting a pandas option (@patricksnape)
@@ -538,3 +540,4 @@ Github Pull Requests
 .. _#201: https://github.com/menpo/menpofit/pull/201
 .. _#203: https://github.com/menpo/menpofit/pull/203
 .. _#204: https://github.com/menpo/menpofit/pull/204
+.. _#206: https://github.com/menpo/menpofit/pull/206
