@@ -181,6 +181,24 @@ class GaussNewtonBaseInterface(object):
         """
         return float(residual.dot(self.Q_d().dot(residual)) * self.weight)
 
+    def deformation_gradient_matrix(self) -> NDArray[Any]:
+        r"""
+        Returns the matrix :math:`w \mathbf{U}_S^T \mathbf{Q}_d` that maps the
+        residual of :meth:`deformation_residual` to the gradient of the
+        deformation cost (up to the factor 2 shared with the appearance term),
+        of size :math:`n_S \times 2n`.
+
+        If ``use_procrustes``, the residual is taken without the similarity
+        transform, so the cost does not depend on the similarity parameters
+        and their rows are zero.
+
+        :type: `ndarray`
+        """
+        matrix = self.ds_dp_vectorized().T.dot(self.Q_d()) * self.weight
+        if self.use_procrustes:
+            matrix[: self.transform.n_global_parameters] = 0
+        return matrix
+
     def warp(self, image: Image) -> Image:
         r"""
         Function that warps the input image, i.e. extracts the patches and
@@ -451,8 +469,7 @@ class GaussNewton(object):
 
         # gradient of the deformation cost (up to the factor 2 shared with
         # the appearance term) is w U_S^T Q_d (s - s_d)
-        U_T_Q_d = self.interface.ds_dp_vectorized().T.dot(self.interface.Q_d())
-        self._w_U_T_Q_d = self.interface.weight * U_T_Q_d
+        self._w_U_T_Q_d = self.interface.deformation_gradient_matrix()
 
     def _deformation_gradient(self, residual: NDArray[Any]) -> NDArray[Any]:
         return self._w_U_T_Q_d.dot(residual)
