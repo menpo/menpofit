@@ -52,7 +52,9 @@ def data_term(
     camera : `menpo3d.camera.OrthographicCamera`
         A perspective or orthographic camera.
     points_in_view : ``(n_samples, 3)`` `ndarray`
-        The points with the camera's view transform applied.
+        The points with the camera's view transform applied. They project
+        into the image, as visible samples do; a projection a rounding error
+        past its last row or column is read at that row or column.
     shape_basis : ``(n_samples, 3, n_shape)`` `ndarray`
         The shape basis at the points.
     model_texture : ``(n_channels, n_samples)`` `ndarray`
@@ -73,7 +75,10 @@ def data_term(
         ``"shape"``: ``(n_channels * n_samples, n_shape)``, ``"camera"``:
         ``(n_channels * n_samples, n_camera)``.
     """
-    projected = _projected(camera, points_in_view)
+    # a visible sample on the last row or column can project a rounding error outside the image, which reads as 0
+    projected = np.clip(
+        _projected(camera, points_in_view), 0, np.array(image.shape) - 1
+    )
     values = image.sample(projected)
     n_channels = values.shape[0]
     if model_texture.shape != values.shape:

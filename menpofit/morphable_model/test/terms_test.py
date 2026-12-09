@@ -248,6 +248,32 @@ def test_the_data_term_is_the_texture_less_the_image_with_its_linearisation() ->
             )
 
 
+def test_the_data_term_reads_a_projection_just_past_the_last_row_and_column_at_the_edge() -> (
+    None
+):
+    # rounding puts a visible sample on the image's edge a hair outside it; the image there isn't 0
+    image, _ = linear_image()
+    camera = make_camera()
+    project = camera.projection_transform.apply
+    origin = project(np.array([[0.0, 0.0, 1.0]]))[0, :2]
+    affine = np.stack(
+        [
+            project(np.array([[1.0, 0.0, 1.0]]))[0, :2] - origin,
+            project(np.array([[0.0, 1.0, 1.0]]))[0, :2] - origin,
+        ],
+        axis=1,
+    )
+    corner = np.array(IMAGE_SHAPE, dtype=float) - 1
+    x, y = np.linalg.solve(affine, corner + 1e-7 - origin)
+    points_in_view = np.array([[x, y, 1.0]])
+    t = np.full((N_CHANNELS, 1), 0.25)
+    r, _ = data_term(
+        camera, points_in_view, np.zeros((1, 3, 2)), t, image, gradient(image)
+    )
+    assert np.all(project(points_in_view)[0, :2] > corner)
+    assert_allclose(r, (t[:, 0] - image.pixels[:, -1, -1]), atol=1e-6)
+
+
 def landmark_problem() -> tuple[Any, ...]:
     shape, _, mean = make_models()
     vertices = np.arange(0, mean.n_points, 7)
