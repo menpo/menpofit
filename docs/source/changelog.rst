@@ -67,7 +67,7 @@ New:
   HELEN test sets from the boxes of that detector the AAM and the SDM have the same median error
   (0.025, normalised by the face size); 99% of the faces of the SDM are fitted to below 0.1
   against 91 to 94% for the AAM. Normalised by the inter-ocular distance (the 300-W standard) the
-  mean errors are 5.0% (LFPW) and 5.4% (HELEN) for the SDM and 5.7% and 7.5% for the AAM. ``tools/pretrained`` rebuilds and evaluates them.
+  mean errors are 5.0% (LFPW) and 5.4% (HELEN) for the SDM and 5.7% and 7.5% for the AAM. ``tools/pretrained`` rebuilds and evaluates them (`#141`_).
 
 Fixes:
 
@@ -75,6 +75,41 @@ Fixes:
   originals resident next to the normalised copies).
 - ``DlibERT`` could not be trained with NumPy 1.16 or newer: the points of a dlib detection
   were passed to ``np.vstack`` as a generator (`#137`_).
+
+**Fitting 3D Morphable Models** (`#197`_ to `#201`_, merged together as #201). The new ``menpofit.morphable_model``
+fits a menpo3d ``ColouredMorphableModel`` to an image. It needs menpo3d with OpenCV: ``pip install menpofit[3d]``.
+Without it ``menpofit.morphable_model`` imports and is empty. It replaces menpo3d's ``LucasKanadeMMFitter``, which
+menpo3d no longer has (menpo/menpo3d#127).
+
+- The algorithms are the Gauss-Newton fitting of itwmm (Booth et al., "3D Reconstruction of 'In-the-Wild' Faces in
+  Images and Videos", TPAMI 2018), which menpo3d's fitter was an older copy of. ``ProjectOutForwardAdditive``
+  projects the texture model out of the texture term. ``SimultaneousForwardAdditive`` optimises the texture weights
+  too, with their own prior. Both fit the shape, the camera (perspective, with or without its focal length) and the
+  model's landmarks to the image's, with a prior on the shape weights (``data_weight``, ``landmarks_weight``,
+  ``shape_prior_weight``, by default itwmm's).
+- Two bugs of itwmm (and of menpo3d's fitter) are not carried over. The sampled texture basis was ordered vertex by
+  vertex against a residual ordered channel by channel. Project-out assumed the sampled texture basis orthonormal,
+  which it is not; it is now orthonormalised first. With these fixed, the first step on the 14 faces of 3dMDLab
+  equals itwmm's to 1e-13.
+- ``MorphableModelFitter`` works as the AAM fitters do. It takes the image as it is, rescales it so that its
+  landmarks' box has the model's ``diagonal``, computes the model's features, and maps the result back.
+  ``fit_from_shape`` starts from the image's landmarks: they give the initial camera (by PnP) and are the landmark
+  term's target. The focal length starts at the image's larger side and is optimised unless you give it.
+  ``fit_from_bb`` starts from the model's frontal landmarks in the box and is driven by the image alone; landmarks
+  found first make the better fit. A ``MorphableModelFitterResult`` has the shapes (the projected model landmarks)
+  and the cameras of every iteration in the image you gave, the meshes, the texture weights and, with
+  ``return_costs``, each term's cost. A step that puts a vertex behind the camera ends the fit (``result.diverged``).
+- On 8 faces rendered from the Basel model at known cameras, from menpo3d's start (PnP with a 500 px focal length
+  against the true 1875 px), the fitter takes the shape error from 0.0166 to 0.0059 with its defaults and never ends
+  worse than it started. ``LucasKanadeMMFitter`` ended at 0.0179, worse on 6 of the 8.
+- ``menpofit.morphable_model.error.dense_vertex_error`` is the dense 3D error of the 3dMDLab and 4DMaja benchmarks,
+  as itwmm's evaluation measures it: the inner face, aligned by a similarity, the distance of each ground-truth vertex
+  to the fit's surface, over the eye distance. It keeps that evaluation's landmarks (33 for the nose, 38 and 47 for
+  the eyes) so that its errors are those the benchmarks publish: 0.0349 for the reconstructions shipped with 3dMDLab,
+  published as 0.0347.
+- On the real 3dMDLab images the fitter, with the Basel model's RGB texture, does not beat the Basel mean face (a mean
+  error of 0.0610 with the defaults, against 0.0390): the paper's results used itwmm's in-the-wild feature texture
+  model, which is not part of menpofit, and an RGB texture without a lighting model cannot explain real photographs.
 
 **Type annotations** (`#142`_). Every function of menpofit is annotated (98.5% of the parameters
 and 98.9% of the return types; the rest are ``*args`` and ``**kwargs`` that pass through), and ``mypy``
@@ -371,10 +406,21 @@ types. Nothing changes when the code runs.
 - ``statistics_table`` works again, and rounds its values to ``precision`` decimals (`#202`_). It set pandas'
   ``precision`` option, which every pandas since 1.3 rejects as ambiguous (so it always raised), and which would have
   changed how every other table printed.
+- The links go to ``menpo.github.io`` (`#139`_): ``menpo.org`` no longer serves the Menpo website.
+- The API documentation links menpo's classes to menpo's documentation (the docstrings menpofit's classes inherit
+  from menpo named them without a link), and its citations link to their references (`#204`_). The docs build
+  without a warning, and CI fails on any. ``docs/generate_rst.py``, which no longer ran, is deleted.
 
 Github Pull Requests
 ....................
+- `#204`_ The docs build without a warning, and CI fails on any (@patricksnape)
+- `#203`_ Module-level imports go at the top of the file (ruff E402) (@patricksnape)
 - `#202`_ ``statistics_table`` rounds its values instead of setting a pandas option (@patricksnape)
+- `#201`_ ``menpofit.morphable_model.error``: the dense 3D error of the 3dMDLab and 4DMaja benchmarks (@patricksnape)
+- `#200`_ ``menpofit.morphable_model``: ``MorphableModelFitter`` and ``MorphableModelResult`` (@patricksnape)
+- `#199`_ ``menpofit.morphable_model``: project-out and simultaneous Gauss-Newton 3DMM fitting (@patricksnape)
+- `#198`_ ``menpofit.morphable_model``: the terms of a 3DMM fit and their Gauss-Newton system (@patricksnape)
+- `#197`_ ``menpofit.morphable_model`` (the ``3d`` extra): the camera derivatives for fitting 3D Morphable Models (@patricksnape)
 - `#196`_ The reference shape is the Procrustes mean of the training shapes (@patricksnape)
 - `#195`_ Points and boxes go to dlib rounded, not truncated (@patricksnape)
 - `#194`_ A Lucas-Kanade fit's costs are those of its shapes; correlation costs fall to 0 (@patricksnape)
@@ -423,6 +469,8 @@ Github Pull Requests
 - `#144`_ Ship ``py.typed``, so that type checkers use the annotations (@patricksnape)
 - `#142`_ Annotate every function and check the types in CI (@patricksnape)
 - `#143`_ Fix nine bugs found while typing (@patricksnape)
+- `#141`_ Pretrained fitters from GitHub releases, and a pretrained SDM (@patricksnape)
+- `#139`_ Point the links at menpo.github.io (@patricksnape)
 - `#135`_ Fitters work on their own truncated copy of the model; use menpo's _inplace names (@patricksnape)
 - `#136`_ Docs: an example of how to build and fit every model, run by the tests (@patricksnape)
 - `#137`_ DlibERT: build the points of a dlib detection from a list (@patricksnape)
@@ -481,3 +529,12 @@ Github Pull Requests
 .. _#195: https://github.com/menpo/menpofit/pull/195
 .. _#202: https://github.com/menpo/menpofit/pull/202
 .. _#196: https://github.com/menpo/menpofit/pull/196
+.. _#139: https://github.com/menpo/menpofit/pull/139
+.. _#141: https://github.com/menpo/menpofit/pull/141
+.. _#197: https://github.com/menpo/menpofit/pull/197
+.. _#198: https://github.com/menpo/menpofit/pull/198
+.. _#199: https://github.com/menpo/menpofit/pull/199
+.. _#200: https://github.com/menpo/menpofit/pull/200
+.. _#201: https://github.com/menpo/menpofit/pull/201
+.. _#203: https://github.com/menpo/menpofit/pull/203
+.. _#204: https://github.com/menpo/menpofit/pull/204
