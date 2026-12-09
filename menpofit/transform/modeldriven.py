@@ -155,7 +155,7 @@ class ModelDrivenTransform(
         :math:`\frac{\partial s}{\partial p}\Delta p` (the Jacobian of the
         shape model at rest) and are mapped through this warp, to first order
         with its spatial Jacobian (for a piecewise affine warp, at a vertex,
-        the mean of its triangles' affine maps, as in [1]). The new parameters
+        the mean of its triangles' affine maps, as in [#matthews]_). The new parameters
         are those of the shape model for the moved vertices. To compose with the
         inverse of an increment, pass its negation.
 
@@ -167,7 +167,7 @@ class ModelDrivenTransform(
 
         References
         ----------
-        .. [1] I. Matthews and S. Baker, "Active Appearance Models Revisited",
+        .. [#matthews] I. Matthews and S. Baker, "Active Appearance Models Revisited",
             International Journal of Computer Vision, 60(2):135-164, 2004.
         """
         source = self.transform.source.points
@@ -279,7 +279,7 @@ class ModelDrivenTransform(
         this transform's parameters per unit of the increment composed with it
         by :meth:`compose_after_from_vector_inplace`, at its current
         parameters (the least squares fit of the shape model's Jacobian to the
-        moved vertices, as in [1]).
+        moved vertices, as in [#papandreou]_).
 
         Returns
         -------
@@ -288,7 +288,7 @@ class ModelDrivenTransform(
 
         References
         ----------
-        .. [1] G. Papandreou and P. Maragos, "Adaptive and Constrained
+        .. [#papandreou] G. Papandreou and P. Maragos, "Adaptive and Constrained
             Algorithms for Inverse Compositional Active Appearance Model
             Fitting", Proceedings of IEEE Conference on Computer Vision and
             Pattern Recognition (CVPR), 2008.

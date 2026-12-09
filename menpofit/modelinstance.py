@@ -404,7 +404,7 @@ class PDM(ModelInstance):
             samples vs old samples. If 1.0, all samples are weighted equally
             and, hence, the results is the exact same as performing batch
             PCA on the concatenated list of old and new simples. If <1.0,
-            more emphasis is put on the new samples. See [1] for details.
+            more emphasis is put on the new samples. See [1]_ for details.
         max_n_components : `int` or ``None``, optional
             The maximum number of components that the model will keep.
             If ``None``, then all the components will be kept.
@@ -505,7 +505,7 @@ class GlobalPDM(PDM):
         r"""
         The parameters for the global transform.
 
-        :type: ``(n_global_parameters,) `ndarray`
+        :type: ``(n_global_parameters,)`` `ndarray`
         """
         return self.global_transform.as_vector()
 
@@ -742,7 +742,7 @@ class OrthoPDM(GlobalPDM):
             samples vs old samples. If 1.0, all samples are weighted equally
             and, hence, the results is the exact same as performing batch
             PCA on the concatenated list of old and new simples. If <1.0,
-            more emphasis is put on the new samples. See [1] for details.
+            more emphasis is put on the new samples. See [1]_ for details.
         max_n_components : `int` or ``None``, optional
             The maximum number of components that the model will keep.
             If ``None``, then all the components will be kept.

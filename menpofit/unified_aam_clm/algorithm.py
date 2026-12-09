@@ -283,14 +283,14 @@ class ProjectOutRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         prior : `bool`, optional
             If ``True``, use a Gaussian priors over the latent shape and
             appearance spaces.
-            see the reference [1] section 3.1.1 for details.
+            see the reference [1]_ section 3.1.1 for details.
         a : ``[0, 1]`` `float`, optional
             Weight of the AAM term against the CLM term. The optimised cost is
             ``a / sigma2 |P e_aam|^2 + (1 - a) / rho2 |e_clm|^2``, plus
             ``p^T Lambda^-1 p`` if ``prior``, where ``P`` projects out the
             appearance subspace, ``sigma2`` is the AAM term's variance (the
             algorithm's ``appearance_variance``) and ``rho2`` the shape
-            model's noise variance. See [1] section 5 equations (25) & (26)
+            model's noise variance. See [1]_ section 5 equations (25) & (26)
             and footnote 6. From poor initialisations a larger ``a`` (about
             0.75) fits better.
 
@@ -437,14 +437,14 @@ class AlternatingRegularisedLandmarkMeanShift(UnifiedAlgorithm):
         prior : `bool`, optional
             If ``True``, use a Gaussian priors over the latent shape and
             appearance spaces.
-            see the reference [1] section 3.1.1 for details.
+            see the reference [1]_ section 3.1.1 for details.
         a : ``[0, 1]`` `float`, optional
             Weight of the AAM term against the CLM term. The optimised cost is
             ``a / sigma2 |P e_aam|^2 + (1 - a) / rho2 |e_clm|^2``, plus
             ``p^T Lambda^-1 p`` if ``prior``, where ``P`` projects out the
             appearance subspace, ``sigma2`` is the AAM term's variance (the
             algorithm's ``appearance_variance``) and ``rho2`` the shape
-            model's noise variance. See [1] section 5 equations (25) & (26)
+            model's noise variance. See [1]_ section 5 equations (25) & (26)
             and footnote 6. From poor initialisations a larger ``a`` (about
             0.75) fits better.
 
