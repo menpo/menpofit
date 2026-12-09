@@ -216,11 +216,9 @@ def camera_in_image(
 ) -> OrthographicCamera:
     r"""The camera whose projections are a camera's mapped by a 2D transform.
 
-    menpo3d's projections put the principal point at the centre of the image
-    shape they are given, so a uniform scale and a translation of the image
-    (as rescaling and most features make) map a camera exactly: its focal
-    length is scaled, and its image shape is set so that its centre is the
-    mapped principal point.
+    A uniform scale and a translation of the image (as rescaling and most
+    features make) map a camera exactly: its focal length and image shape are
+    scaled, and its principal point is mapped by the transform.
 
     Parameters
     ----------
@@ -249,9 +247,8 @@ def camera_in_image(
         )
     camera = camera.copy()
     projection = camera.projection_transform
-    centre = np.array([projection.height, projection.width]) / 2.0
-    height, width = 2 * (s * centre + h[:2, 2])
-    projection.height, projection.width = float(height), float(width)
+    projection.principal_point = s * np.asarray(projection.principal_point) + h[:2, 2]
+    projection.height, projection.width = s * projection.height, s * projection.width
     if hasattr(projection, "focal_length"):
         projection.focal_length = projection.focal_length * s
     return camera

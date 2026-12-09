@@ -76,6 +76,6 @@ jobs:
         run: |
           uv venv --python 3.13 .venv-docs
           uv pip install --python .venv-docs -r docs/requirements.txt .
-          uv pip install --python .venv-docs --no-deps "menpo3d>=0.11.0rc1"
+          uv pip install --python .venv-docs --no-deps "menpo3d>=0.11.0rc2"
       - name: Build the docs (any warning fails it, e.g. autodoc failing to import a module or a diagram not rendering)
         run: .venv-docs/bin/python -m sphinx -b html -W --keep-going -j auto docs/source docs/_build

@@ -19,7 +19,7 @@ build:
       # Back to `method: pip` when menpo 0.13 is released.
       - python -m pip install --no-deps .
       # menpofit.morphable_model's menpo3d, likewise (its dependencies are in docs/requirements.txt)
-      - python -m pip install --no-deps "menpo3d>=0.11.0rc1"
+      - python -m pip install --no-deps "menpo3d>=0.11.0rc2"
 
 sphinx:
   configuration: docs/source/conf.py
