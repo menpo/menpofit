@@ -5,13 +5,82 @@ Changelog
 
 For releases before 0.9.0 see the `GitHub releases <https://github.com/menpo/menpofit/releases>`_.
 
-0.9.0 (unreleased)
+0.9.0 (2026/12/10)
 ------------------
 
-**Breaking changes.** menpofit 0.9 needs **Python >= 3.11**, as menpo 0.13 does, and
-**menpo >= 0.13**, whose PCA models never write to their own arrays, and its fitters follow.
+**Upgrading from 0.8.** Every change that can break your code or change your
+results, in one line each; the details follow. Models trained with 0.8 still load,
+but most of the fixes below change what is trained: retrain to get them.
 
-A fitter works on its own trimmed copy of the model (`#135`_). ``n_shape`` and
+*Requirements:* **Python 3.11 or newer** and **menpo 0.13 or newer** (`#146`_,
+`#135`_). ``menpofit.morphable_model`` needs **menpo3d 0.11** (``pip install
+menpofit[3d]``).
+
+*Code that stops working, or does something else:*
+
+- **A fitter no longer changes the model it is given**: it fits its own trimmed
+  copy (``fitter.aam``, ``fitter.clm``...), so code that relied on a fitter setting
+  the number of components of the AAM's models changes (`#135`_).
+- ``PDM.n_active_components`` and ``checks.set_models_components`` are removed: use
+  ``PDM.trim_components(n)`` and ``checks.trimmed_copy`` (`#135`_).
+- **The initialisation noise is smaller at the same** ``noise_percentage``: the
+  scale noise is uniform, ``1 ± s/2`` (it was Gaussian, up to -21% and +17% at the
+  default 0.05), and the noise is applied about the target. Starts from
+  ``noisy_shape_from_bounding_box`` and the training perturbations of the cascades
+  change; to start as far away as before, raise ``noise_percentage`` (0.1 gives
+  scale ±5%, rotation up to 18° and translation up to 10% of the box) (`#156`_).
+- An ``int`` ``max_iters`` (or ``n_iterations``) is the total over the scales
+  (`#190`_), and ``LucasKanadeResult.n_iters`` no longer subtracts the scales twice.
+- A Lucas-Kanade fit has a cost per shape, the final one included, and the ``ECC``
+  and ``GradientCorrelation`` costs are one less their correlations (`#194`_).
+- The Lucas-Kanade residuals take a linearisation:
+  ``steepest_descent_images(linearisation, dW_dp)`` and
+  ``steepest_descent_update(sdi, linearisation, image, template)``;
+  ``Residual.gradient`` no longer takes ``forward`` (`#174`_).
+- ``OptimalLinearRegression``, ``NonParametricOptimalRegression`` and
+  ``ParametricShapeOptimalRegression`` are removed: use the PCR classes (`#166`_).
+- ``IRLRegression.V`` is removed, and a system that is not positive definite (no
+  ridge penalty and fewer samples than features) raises a ``LinAlgError`` that asks
+  for ``alpha > 0`` (`#138`_).
+- ``alpha2`` of ``IIRLRegression`` and the Gauss-Newton SDM and AAM algorithms
+  defaults to ``1e-4`` (was 0) (`#170`_).
+- ``increment`` of an SDM or a supervised descent AAM raises
+  ``NotImplementedError`` (it never worked) (`#168`_).
+- Correlation filters: ``imosse`` and ``imccf`` lose ``n_ab`` and
+  ``IncrementalCorrelationFilterThinWrapper.increment`` loses ``n_x`` (`#177`_);
+  ``mccf`` and ``imccf`` give ``sXX`` as a dense array, so a CLM pickled before
+  fits but cannot be incremented (`#183`_); an expert ensemble's
+  ``auto_correlations`` and ``cross_correlations`` are ``cross_spectral_energies``
+  and ``auto_spectral_energies`` (`#191`_).
+- ``UnifiedAlgorithm`` and its subclasses no longer take ``response_covariance``
+  (`#182`_).
+- MAP fitting puts no prior on the global (similarity) parameters, and weighs its
+  priors by the held-out residual variance (``prior_weight=`` overrides it); an AAM
+  trained with 0.8 has no held-out residual, so its fitter warns and uses
+  ``noise_variance()`` (`#154`_, `#185`_, `#186`_).
+- Renamed parameters, for calls by keyword:
+  ``compose_after_from_vector_inplace`` takes ``vector`` (was ``delta``),
+  ``LinearOrthoMDTransform.set_target`` takes ``new_target`` (was ``target``) and
+  ``LucasKanadePatchBaseInterface.steepest_descent_images`` takes ``dW_dp`` (was
+  ``dw_dp``) (`#146`_).
+- ``generate_perturbations_from_gt`` replaces the boxes of an earlier call on the
+  same images (`#193`_).
+- 3D Morphable Models are fitted by ``menpofit.morphable_model``, which replaces
+  menpo3d 0.10's ``LucasKanadeMMFitter`` (`#201`_).
+
+*Results that change* (the sections below say by how much): the reference shape
+and shape models (`#196`_, `#158`_), the compositional AAM and ATM algorithms
+(`#162`_ to `#164`_), MAP inference (`#154`_, `#185`_, `#186`_), the regressions of
+the SDMs and supervised descent AAMs (`#165`_ to `#167`_, `#169`_, `#170`_), the CLM
+experts (`#177`_ to `#179`_), APS (`#180`_, `#206`_), the unified AAM-CLM (`#181`_,
+`#182`_), Lucas-Kanade alignment (`#172`_ to `#176`_), the initialisation noise
+(`#156`_), the ERT training targets (`#195`_) and the area under the error curve
+(`#192`_).
+
+*Type checkers only:* every function is annotated and the models are typed by
+their instances (`#142`_, `#147`_ to `#152`_).
+
+**A fitter works on its own trimmed copy of the model** (`#135`_). ``n_shape`` and
 ``n_appearance`` of every fitter (``LucasKanadeAAMFitter``, ``SupervisedDescentAAMFitter``,
 the ATM, CLM, APS and unified AAM-CLM fitters, ...) used to set the number of active
 components on the models of the AAM they were given: the AAM changed, and a second fitter
@@ -77,7 +146,7 @@ Fixes:
   were passed to ``np.vstack`` as a generator (`#137`_).
 
 **Fitting 3D Morphable Models** (`#197`_ to `#201`_, merged together as #201). The new ``menpofit.morphable_model``
-fits a menpo3d ``ColouredMorphableModel`` to an image. It needs menpo3d >= 0.11.0rc2, whose cameras have a principal
+fits a menpo3d ``ColouredMorphableModel`` to an image. It needs menpo3d 0.11 or newer, whose cameras have a principal
 point that a rescaling of the image maps (`#207`_), with OpenCV: ``pip install menpofit[3d]``.
 Without it ``menpofit.morphable_model`` imports and is empty. It replaces menpo3d's ``LucasKanadeMMFitter``, which
 menpo3d no longer has (menpo/menpo3d#127).
@@ -269,7 +338,7 @@ is the training images' residual, the priors almost vanished and MAP fits got up
 - An AAM from an older menpofit, or trained on fewer than 4 images, has no held-out residual. The fitter warns and
   uses ``noise_variance()``.
 
-**menpo 0.13.0rc4** (`#158`_). ``DifferentiableThinPlateSplines.d_dl`` uses a pseudo-inverse of the spline's system,
+**Exact thin plate splines and re-diagonalised orthonormal models in menpo 0.13** (`#158`_). ``DifferentiableThinPlateSplines.d_dl`` uses a pseudo-inverse of the spline's system,
 as menpo now solves the spline exactly. ``OrthoPDM(..., max_n_components=k)`` orthonormalises every component and
 then keeps the leading ``k``, because menpo re-diagonalises a model orthonormalised against another. AAMs and the
 other models built with ``max_shape_components`` change; with the default, nothing changes.
