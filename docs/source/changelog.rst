@@ -77,7 +77,8 @@ Fixes:
   were passed to ``np.vstack`` as a generator (`#137`_).
 
 **Fitting 3D Morphable Models** (`#197`_ to `#201`_, merged together as #201). The new ``menpofit.morphable_model``
-fits a menpo3d ``ColouredMorphableModel`` to an image. It needs menpo3d with OpenCV: ``pip install menpofit[3d]``.
+fits a menpo3d ``ColouredMorphableModel`` to an image. It needs menpo3d >= 0.11.0rc2, whose cameras have a principal
+point that a rescaling of the image maps (`#207`_), with OpenCV: ``pip install menpofit[3d]``.
 Without it ``menpofit.morphable_model`` imports and is empty. It replaces menpo3d's ``LucasKanadeMMFitter``, which
 menpo3d no longer has (menpo/menpo3d#127).
 
@@ -414,6 +415,7 @@ types. Nothing changes when the code runs.
 
 Github Pull Requests
 ....................
+- `#207`_ Release docs install menpo3d; ``camera_in_image`` maps menpo3d 0.11.0rc2's principal point (@patricksnape)
 - `#206`_ APS: no deformation-prior gradient on the similarity in the aligned frame (@patricksnape)
 - `#204`_ The docs build without a warning, and CI fails on any (@patricksnape)
 - `#203`_ Module-level imports go at the top of the file (ruff E402) (@patricksnape)
@@ -541,3 +543,4 @@ Github Pull Requests
 .. _#203: https://github.com/menpo/menpofit/pull/203
 .. _#204: https://github.com/menpo/menpofit/pull/204
 .. _#206: https://github.com/menpo/menpofit/pull/206
+.. _#207: https://github.com/menpo/menpofit/pull/207
